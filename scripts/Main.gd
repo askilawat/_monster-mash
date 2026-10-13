@@ -491,8 +491,8 @@ func _physics_process(delta: float) -> void:
 			m.sim_pos.y = floor_limit
 			if m.sim_vel.y > 0.0:
 				m.sim_vel.y = 0.0
-			m.sim_vel.x = move_toward(m.sim_vel.x, 0.0, 720.0 * delta)
-			if absf(m.sim_vel.x) < 12.0:
+			m.sim_vel.x = move_toward(m.sim_vel.x, 0.0, 850.0 * delta)
+			if absf(m.sim_vel.x) < 14.0:
 				m.sim_vel.x = 0.0
 			if not m.has_landed:
 				m.has_landed = true
@@ -501,11 +501,11 @@ func _physics_process(delta: float) -> void:
 					m.play_impact_squash(spd)
 					_on_monster_bounce(spd)
 		else:
-			m.sim_vel.x = move_toward(m.sim_vel.x, 0.0, 130.0 * delta)
-			if absf(m.sim_vel.x) < 6.0:
+			m.sim_vel.x = move_toward(m.sim_vel.x, 0.0, 160.0 * delta)
+			if absf(m.sim_vel.x) < 8.0:
 				m.sim_vel.x = 0.0
 
-	# Step 2: 8 Relaxation Passes of Circle-to-Circle Anti-Overlap & Roll-Around Solver
+	# Step 2: 8 Relaxation Passes of Shape-Matched Damped Anti-Overlap Solver
 	for pass_idx in range(8):
 		for i in range(count):
 			var ma: Monster = monsters[i]
@@ -531,47 +531,46 @@ func _physics_process(delta: float) -> void:
 				var denom_b := (nx2 / (mb.radius_x * mb.radius_x)) + (ny2 / (mb.radius_y * mb.radius_y))
 				var dir_r_b: float = 1.0 / sqrt(denom_b) if denom_b > 0.0001 else mb.radius
 
-				var min_dist: float = dir_r_a + dir_r_b + 0.5
+				var min_dist: float = dir_r_a + dir_r_b
 
 				# Same tier monsters: Trigger merge on touch
 				if ma.tier == mb.tier:
-					if dist <= min_dist + 0.5:
+					if dist <= min_dist + 0.8:
 						_on_monster_merge_requested(ma, mb)
 						break
 					continue
 
-				# Different tier monsters: STRICT ZERO-OVERLAP & ROLL-AROUND SEPARATION
+				# Different tier monsters: STRICT ZERO-OVERLAP & DAMPED ROLL-AROUND SEPARATION
 				if dist < min_dist:
-					# If one monster is directly above another (same X), deflect sideways so it rolls around!
-					if absf(delta_pos.x) < 6.0:
+					var overlap: float = min_dist - dist
+					# Contact deadzone / slop: ignore sub-pixel micro overlaps to prevent chain vibration
+					if overlap <= 0.15:
+						continue
+
+					var a_on_floor := (ma.sim_pos.y >= FLOOR_Y - ma.radius_y - 2.0)
+					var b_on_floor := (mb.sim_pos.y >= FLOOR_Y - mb.radius_y - 2.0)
+
+					# Break symmetry only for active falling impacts that are almost perfectly vertical
+					if absf(delta_pos.x) < 2.0 and (not a_on_floor and ma.sim_vel.y > 60.0 or not b_on_floor and mb.sim_vel.y > 60.0):
 						var room_left := minf(ma.sim_pos.x - WALL_LEFT, mb.sim_pos.x - WALL_LEFT)
 						var room_right := minf(WALL_RIGHT - ma.sim_pos.x, WALL_RIGHT - mb.sim_pos.x)
 						var dir_sign := 1.0 if room_right >= room_left else -1.0
-						delta_pos.x = 6.0 * dir_sign
+						delta_pos.x = 2.0 * dir_sign
 						dist = delta_pos.length()
 						normal = delta_pos / dist
-						nx2 = normal.x * normal.x
-						ny2 = normal.y * normal.y
-						denom_a = (nx2 / (ma.radius_x * ma.radius_x)) + (ny2 / (ma.radius_y * ma.radius_y))
-						dir_r_a = 1.0 / sqrt(denom_a) if denom_a > 0.0001 else ma.radius
-						denom_b = (nx2 / (mb.radius_x * mb.radius_x)) + (ny2 / (mb.radius_y * mb.radius_y))
-						dir_r_b = 1.0 / sqrt(denom_b) if denom_b > 0.0001 else mb.radius
-						min_dist = dir_r_a + dir_r_b + 0.5
 
-					var overlap: float = min_dist - dist
+					# Grounded monsters resist horizontal displacement (ground friction stability)
+					var eff_mass_a: float = ma.mass * (3.5 if a_on_floor else 1.0)
+					var eff_mass_b: float = mb.mass * (3.5 if b_on_floor else 1.0)
+					var total_mass: float = eff_mass_a + eff_mass_b
+					var ratio_a: float = eff_mass_b / total_mass
+					var ratio_b: float = eff_mass_a / total_mass
 
-					var mass_a: float = maxf(ma.mass, 0.1)
-					var mass_b: float = maxf(mb.mass, 0.1)
-					var total_mass: float = mass_a + mass_b
-					var ratio_a: float = mass_b / total_mass
-					var ratio_b: float = mass_a / total_mass
+					# Relaxation damping: smoothly resolve overlap without acoustic shockwaves
+					var move_amt: float = (overlap - 0.10) * 0.85
 
-					var a_on_floor := (ma.sim_pos.y >= FLOOR_Y - ma.radius_y - 1.5)
-					var b_on_floor := (mb.sim_pos.y >= FLOOR_Y - mb.radius_y - 1.5)
-
-					# Displace positions so shapes never overlap
-					ma.sim_pos -= normal * (overlap * ratio_a)
-					mb.sim_pos += normal * (overlap * ratio_b)
+					ma.sim_pos -= normal * (move_amt * ratio_a)
+					mb.sim_pos += normal * (move_amt * ratio_b)
 
 					# Clamp inside container walls and floor
 					ma.sim_pos.x = clampf(ma.sim_pos.x, WALL_LEFT + ma.radius_x + 1.0, WALL_RIGHT - ma.radius_x - 1.0)
@@ -579,29 +578,19 @@ func _physics_process(delta: float) -> void:
 					mb.sim_pos.x = clampf(mb.sim_pos.x, WALL_LEFT + mb.radius_x + 1.0, WALL_RIGHT - mb.radius_x - 1.0)
 					mb.sim_pos.y = minf(mb.sim_pos.y, FLOOR_Y - mb.radius_y)
 
-					# If wall or floor clamping left any residual overlap, push the freer/upper monster out
-					var rem_delta := mb.sim_pos - ma.sim_pos
-					var rem_dist := rem_delta.length()
-					if rem_dist < min_dist and rem_dist > 0.001:
-						var rem_overlap := min_dist - rem_dist
-						var rem_n := rem_delta / rem_dist
-						if ma.sim_pos.y >= mb.sim_pos.y:
-							mb.sim_pos += rem_n * rem_overlap
-							mb.sim_pos.x = clampf(mb.sim_pos.x, WALL_LEFT + mb.radius_x + 1.0, WALL_RIGHT - mb.radius_x - 1.0)
-							mb.sim_pos.y = minf(mb.sim_pos.y, FLOOR_Y - mb.radius_y)
-						else:
-							ma.sim_pos -= rem_n * rem_overlap
-							ma.sim_pos.x = clampf(ma.sim_pos.x, WALL_LEFT + ma.radius_x + 1.0, WALL_RIGHT - ma.radius_x - 1.0)
-							ma.sim_pos.y = minf(ma.sim_pos.y, FLOOR_Y - ma.radius_y)
-
 					if pass_idx == 0:
 						var rel_vel := mb.sim_vel - ma.sim_vel
 						var v_norm := rel_vel.dot(normal)
-						if v_norm < 0.0:
-							var bounce_factor: float = 0.12 if absf(v_norm) > 75.0 else 0.0
+						if v_norm < -45.0:
+							# High-speed impact bounce
+							var bounce_factor: float = 0.08 if v_norm < -120.0 else 0.0
 							var impulse := -(1.0 + bounce_factor) * v_norm
 							ma.sim_vel -= normal * (impulse * ratio_a)
 							mb.sim_vel += normal * (impulse * ratio_b)
+						elif v_norm < 0.0:
+							# Resting contact damping: absorb relative velocity along normal to stop vibration
+							ma.sim_vel -= normal * (v_norm * ratio_a * 0.6)
+							mb.sim_vel += normal * (v_norm * ratio_b * 0.6)
 
 					ma.has_landed = true
 					mb.has_landed = true
@@ -614,8 +603,12 @@ func _physics_process(delta: float) -> void:
 		var move_delta: Vector2 = m.sim_pos - prev_positions[i]
 		var on_floor := (m.sim_pos.y >= FLOOR_Y - m.radius_y - 1.0)
 
-		# Rotate only when actively falling downward AND rolling left/right off another monster
-		if m.has_landed and not on_floor:
+		if on_floor:
+			m.sim_rot = 0.0
+			if absf(m.sim_vel.x) < 16.0:
+				m.sim_vel.x = 0.0
+		elif m.has_landed:
+			# Rotate only when actively falling downward AND rolling left/right off another monster
 			if move_delta.y > 0.35 and absf(move_delta.x) > 0.50:
 				m.sim_rot += clampf((move_delta.x / m.radius_x) * 0.45, -0.05, 0.05)
 
