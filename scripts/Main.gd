@@ -366,8 +366,9 @@ func _execute_merge(monster_a: Monster, monster_b: Monster) -> void:
 
 	var next_t: int = merged_tier + 1
 	if next_t < MonsterData.TIER_COUNT:
+		var new_r: float = MonsterData.TIER_RADII[next_t]
 		var new_mid: int = MonsterData.get_monster_id(next_t, current_pack_idx)
-		var new_radii: Vector2 = MonsterData.get_monster_radii(new_mid, MonsterData.TIER_RADII[next_t])
+		var new_radii: Vector2 = MonsterData.get_monster_radii(new_mid, new_r)
 		var clamped_pos := Vector2(
 			clampf(mid_pos.x, WALL_LEFT + new_radii.x + 2.0, WALL_RIGHT - new_radii.x - 2.0),
 			minf(mid_pos.y, FLOOR_Y - new_radii.y - 2.0)
