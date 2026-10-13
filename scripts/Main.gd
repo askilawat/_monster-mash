@@ -4,14 +4,14 @@ extends Node2D
 const VIEW_W: float = 720.0
 const VIEW_H: float = 1280.0
 
-const WALL_LEFT: float = 16.0
-const WALL_RIGHT: float = 704.0
+const WALL_LEFT: float = 46.0
+const WALL_RIGHT: float = 674.0
 const FLOOR_Y: float = 1225.0
 const DROP_Y: float = 205.0
-const DANGER_Y: float = 290.0
+const DANGER_Y: float = 330.0
 
-const DROP_COOLDOWN_TIME: float = 0.42
-const DANGER_LIMIT_TIME: float = 2.60
+const DROP_COOLDOWN_TIME: float = 0.52
+const DANGER_LIMIT_TIME: float = 2.00
 const COMBO_WINDOW_TIME: float = 2.20
 const SAVE_PATH: String = "user://monstar_mash_save.cfg"
 
@@ -28,6 +28,7 @@ var dropper_x: float = 360.0
 var can_drop: bool = true
 var drop_timer: float = 0.0
 var is_dragging: bool = false
+var _spawn_history: Array[int] = []
 
 var combo_count: int = 0
 var combo_timer: float = 0.0
@@ -143,8 +144,11 @@ func _start_new_game() -> void:
 	for child in _effects_container.get_children():
 		child.queue_free()
 
-	current_tier = _pick_spawn_tier()
-	next_tier = _pick_spawn_tier()
+	_spawn_history.clear()
+	current_tier = _pick_spawn_tier(-1)
+	_spawn_history.append(current_tier)
+	next_tier = _pick_spawn_tier(current_tier)
+	_spawn_history.append(next_tier)
 	dropper_x = VIEW_W * 0.5
 	can_drop = true
 	drop_timer = 0.0
@@ -156,15 +160,54 @@ func _start_new_game() -> void:
 	])
 	queue_redraw()
 
-func _pick_spawn_tier() -> int:
-	# Weighted random among first 5 tiers (0..4)
-	var weights: Array[float] = [34.0, 28.0, 20.0, 12.0, 6.0]
-	var roll: float = randf() * 100.0
+func _pick_spawn_tier(avoid_tier: int = -1) -> int:
+	# 5 Starter Tiers (0..4) with anti-repetition & anti-consecutive logic
+	# Dewdrop (Tier 0), Pinko (Tier 1), Dozer (Tier 2), Tri-Sprout (Tier 3), Plumkin (Tier 4)
+	var base_weights: Array[float] = [30.0, 26.0, 22.0, 15.0, 7.0]
+	var candidate_weights: Array[float] = []
+
+	for t in range(base_weights.size()):
+		var w: float = base_weights[t]
+
+		# 1. Strictly forbid the same monster consecutively
+		if t == avoid_tier:
+			w = 0.0
+		else:
+			var h_size: int = _spawn_history.size()
+			# 2. Prevent immediate ping-pong (e.g. A -> B -> A)
+			if h_size >= 2 and _spawn_history[h_size - 2] == t:
+				w *= 0.20
+
+			# 3. Penalize if already appeared frequently in the last 4 spawns
+			var recent_count: int = 0
+			var depth: int = mini(h_size, 4)
+			for k in range(depth):
+				if _spawn_history[h_size - 1 - k] == t:
+					recent_count += 1
+			if recent_count >= 2:
+				w *= 0.10
+			elif recent_count == 1:
+				w *= 0.60
+
+		candidate_weights.append(w)
+
+	var total_w: float = 0.0
+	for w in candidate_weights:
+		total_w += w
+
+	if total_w <= 0.001:
+		for t in range(base_weights.size()):
+			if t != avoid_tier:
+				return t
+		return 0
+
+	var roll: float = randf() * total_w
 	var accum: float = 0.0
-	for t in range(weights.size()):
-		accum += weights[t]
+	for t in range(candidate_weights.size()):
+		accum += candidate_weights[t]
 		if roll <= accum:
 			return t
+
 	return 0
 
 func _clamp_dropper_x(raw_x: float) -> float:
@@ -246,9 +289,13 @@ func _drop_current_monster() -> void:
 		highest_tier_reached = current_tier
 
 	current_tier = next_tier
-	next_tier = _pick_spawn_tier()
+	next_tier = _pick_spawn_tier(current_tier)
+	_spawn_history.append(next_tier)
+	if _spawn_history.size() > 8:
+		_spawn_history.pop_front()
 	dropper_x = _clamp_dropper_x(dropper_x)
-	print("[DROP] Next prepared: Tier %d (%s)" % [
+	print("[DROP] Next prepared: Tier %d (%s), Dropper now: Tier %d (%s)" % [
+		next_tier, MonsterData.get_monster_name(next_tier, current_pack_idx),
 		current_tier, MonsterData.get_monster_name(current_tier, current_pack_idx)
 	])
 
@@ -474,7 +521,7 @@ func _physics_process(delta: float) -> void:
 
 				# Same tier monsters: Trigger merge on touch
 				if ma.tier == mb.tier:
-					if dist <= r_a + r_b + 3.0:
+					if dist <= r_a + r_b + 0.8:
 						_on_monster_merge_requested(ma, mb)
 						break
 					continue
@@ -535,14 +582,6 @@ func _physics_process(delta: float) -> void:
 							ma.sim_vel -= normal * (impulse * ratio_a)
 							mb.sim_vel += normal * (impulse * ratio_b)
 
-						# Give a gentle sideways slide velocity when rolling off the top of another monster
-						if absf(normal.y) > 0.35:
-							var slide_push: float = normal.x * 95.0
-							if ma.sim_pos.y < mb.sim_pos.y and not a_on_floor:
-								ma.sim_vel.x -= slide_push * delta * 12.0
-							elif mb.sim_pos.y < ma.sim_pos.y and not b_on_floor:
-								mb.sim_vel.x += slide_push * delta * 12.0
-
 					ma.has_landed = true
 					mb.has_landed = true
 
@@ -580,9 +619,9 @@ func _physics_process(delta: float) -> void:
 	for m in monsters:
 		if not is_instance_valid(m) or m.is_merging:
 			continue
-		if m.has_landed and m.life_time > 1.1:
-			var top_edge: float = m.global_position.y - m.radius * 0.65
-			if top_edge < DANGER_Y and m.linear_velocity.length() < 185.0:
+		if m.has_landed and m.life_time > 0.6:
+			var top_edge: float = m.sim_pos.y - m.radius * 0.70
+			if top_edge < DANGER_Y:
 				m.danger_time += delta
 				var ratio := clampf(m.danger_time / DANGER_LIMIT_TIME, 0.0, 1.0)
 				if ratio > highest_danger:
@@ -591,7 +630,7 @@ func _physics_process(delta: float) -> void:
 					_trigger_game_over()
 					return
 			else:
-				m.danger_time = maxf(0.0, m.danger_time - delta * 2.2)
+				m.danger_time = maxf(0.0, m.danger_time - delta * 1.5)
 		else:
 			m.danger_time = 0.0
 
@@ -639,19 +678,62 @@ func _draw() -> void:
 	draw_rect(Rect2(0, FLOOR_Y, VIEW_W, 18), Color("#8e65f0"))
 	draw_line(Vector2(0, FLOOR_Y), Vector2(VIEW_W, FLOOR_Y), Color("#d1c4e9"), 4.0)
 
-	# 3. Danger Line (only visible when monsters pile high or faintly as a top limit)
-	var danger_col := Color(1.0, 0.25, 0.3, 0.45 + max_danger_ratio * 0.5) if max_danger_ratio > 0.05 else Color(1.0, 1.0, 1.0, 0.10)
+
+	# 3. Danger Line (with warning flash when monsters stack high)
+	var danger_col := Color(1.0, 0.25, 0.3, 0.65 + max_danger_ratio * 0.35) if max_danger_ratio > 0.05 else Color(1.0, 1.0, 1.0, 0.14)
 	var cur_x: float = WALL_LEFT + 12.0
 	while cur_x < WALL_RIGHT - 12.0:
 		var end_x := minf(cur_x + 18.0, WALL_RIGHT - 12.0)
-		draw_line(Vector2(cur_x, DANGER_Y), Vector2(end_x, DANGER_Y), danger_col, 3.0 if max_danger_ratio <= 0.1 else 5.0)
+		draw_line(Vector2(cur_x, DANGER_Y), Vector2(end_x, DANGER_Y), danger_col, 3.5 if max_danger_ratio <= 0.1 else 5.5)
 		cur_x += 30.0
 
-	# 4. Score Number at the Top
+	if max_danger_ratio > 0.15 and font_reg != null:
+		var warn_pulse := 0.6 + 0.4 * sin(Time.get_ticks_msec() * 0.015)
+		draw_string_outline(font_reg, Vector2(0, DANGER_Y - 10), "! DANGER !", HORIZONTAL_ALIGNMENT_CENTER, VIEW_W, 20, 5, Color(0.2, 0.0, 0.0, warn_pulse))
+		draw_string(font_reg, Vector2(0, DANGER_Y - 10), "! DANGER !", HORIZONTAL_ALIGNMENT_CENTER, VIEW_W, 20, Color(1.0, 0.2, 0.3, warn_pulse))
+
+	# 4. Top HUD: BEST Score (Left), Current Score (Center), NEXT Monster (Right)
 	if font_reg != null:
+		# Best Score Card (Top Left)
+		var sb_best := StyleBoxFlat.new()
+		sb_best.bg_color = Color("#22143b")
+		sb_best.border_color = Color("#5e35b1")
+		sb_best.set_border_width_all(2)
+		sb_best.set_corner_radius_all(14)
+		draw_style_box(sb_best, Rect2(WALL_LEFT, 26, 120, 68))
+		draw_string(font_reg, Vector2(WALL_LEFT, 48), "BEST", HORIZONTAL_ALIGNMENT_CENTER, 120, 14, Color("#b39ddb"))
+		draw_string_outline(font_reg, Vector2(WALL_LEFT, 80), str(best_score), HORIZONTAL_ALIGNMENT_CENTER, 120, 24, 6, Color("#0d051a"))
+		draw_string(font_reg, Vector2(WALL_LEFT, 80), str(best_score), HORIZONTAL_ALIGNMENT_CENTER, 120, 24, Color("#4dd0e1"))
+
+		# Current Score (Center)
 		var score_str := str(int(round(display_score)))
-		draw_string_outline(font_reg, Vector2(0, 102), score_str, HORIZONTAL_ALIGNMENT_CENTER, VIEW_W, 64, 14, Color("#0d051a"))
-		draw_string(font_reg, Vector2(0, 102), score_str, HORIZONTAL_ALIGNMENT_CENTER, VIEW_W, 64, Color("#ffdf5d"))
+		draw_string_outline(font_reg, Vector2(0, 94), score_str, HORIZONTAL_ALIGNMENT_CENTER, VIEW_W, 60, 14, Color("#0d051a"))
+		draw_string(font_reg, Vector2(0, 94), score_str, HORIZONTAL_ALIGNMENT_CENTER, VIEW_W, 60, Color("#ffdf5d"))
+
+		# NEXT Monster Preview Card (Top Right)
+		var next_card_w: float = 104.0
+		var next_card_h: float = 100.0
+		var next_card_x: float = WALL_RIGHT - next_card_w
+		var sb_next := StyleBoxFlat.new()
+		sb_next.bg_color = Color("#22143b")
+		sb_next.border_color = Color("#8e65f0")
+		sb_next.set_border_width_all(2)
+		sb_next.set_corner_radius_all(14)
+		draw_style_box(sb_next, Rect2(next_card_x, 26, next_card_w, next_card_h))
+		draw_string(font_reg, Vector2(next_card_x, 48), "NEXT", HORIZONTAL_ALIGNMENT_CENTER, next_card_w, 14, Color("#ffd54f"))
+
+		# Draw Next Monster Icon inside Card
+		var next_mid: int = MonsterData.get_monster_id(next_tier, current_pack_idx)
+		var next_tex: Texture2D = MonsterData.get_texture(next_mid)
+		if next_tex != null:
+			var center_next := Vector2(next_card_x + next_card_w * 0.5, 76.0)
+			var preview_r: float = 24.0
+			var tf_next: Dictionary = MonsterData.get_sprite_transform_for_radius(next_mid, preview_r)
+			var sc_next: Vector2 = tf_next["scale"]
+			var off_next: Vector2 = tf_next["offset"]
+			draw_set_transform(center_next + off_next, 0.0, sc_next)
+			draw_texture(next_tex, -next_tex.get_size() * 0.5)
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	# 5. Monster at Top Position (Drag Left/Right, Release to Drop)
 	if not is_game_over:
