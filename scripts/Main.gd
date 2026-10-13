@@ -367,11 +367,9 @@ func _execute_merge(monster_a: Monster, monster_b: Monster) -> void:
 	var next_t: int = merged_tier + 1
 	if next_t < MonsterData.TIER_COUNT:
 		var new_r: float = MonsterData.TIER_RADII[next_t]
-		var new_mid: int = MonsterData.get_monster_id(next_t, current_pack_idx)
-		var new_radii: Vector2 = MonsterData.get_monster_radii(new_mid, new_r)
 		var clamped_pos := Vector2(
-			clampf(mid_pos.x, WALL_LEFT + new_radii.x + 2.0, WALL_RIGHT - new_radii.x - 2.0),
-			minf(mid_pos.y, FLOOR_Y - new_radii.y - 2.0)
+			clampf(mid_pos.x, WALL_LEFT + new_r + 2.0, WALL_RIGHT - new_r - 2.0),
+			minf(mid_pos.y, FLOOR_Y - new_r - 2.0)
 		)
 		print("[MERGE EXECUTED] Merged 2x Tier %d -> New Tier %d (%s)! +%d pts, Combo: x%d" % [
 			merged_tier, next_t, MonsterData.get_monster_name(next_t, current_pack_idx), combo_bonus, combo_count
@@ -474,9 +472,9 @@ func _physics_process(delta: float) -> void:
 
 		m.sim_pos += m.sim_vel * delta
 
-		var min_x: float = WALL_LEFT + m.radius_x + 1.0
-		var max_x: float = WALL_RIGHT - m.radius_x - 1.0
-		var floor_limit: float = FLOOR_Y - m.radius_y
+		var min_x: float = WALL_LEFT + m.radius + 1.0
+		var max_x: float = WALL_RIGHT - m.radius - 1.0
+		var floor_limit: float = FLOOR_Y - m.radius
 
 		if m.sim_pos.x < min_x:
 			m.sim_pos.x = min_x
@@ -497,7 +495,7 @@ func _physics_process(delta: float) -> void:
 			if not m.has_landed:
 				m.has_landed = true
 				var spd := m.sim_vel.length()
-				if spd > 90.0:
+				if spd > 140.0:
 					m.play_impact_squash(spd)
 					_on_monster_bounce(spd)
 		else:
@@ -505,7 +503,7 @@ func _physics_process(delta: float) -> void:
 			if absf(m.sim_vel.x) < 8.0:
 				m.sim_vel.x = 0.0
 
-	# Step 2: 8 Relaxation Passes of Shape-Matched Damped Anti-Overlap Solver
+	# Step 2: 8 Relaxation Passes of Damped Anti-Overlap Circle Solver
 	for pass_idx in range(8):
 		for i in range(count):
 			var ma: Monster = monsters[i]
@@ -519,19 +517,7 @@ func _physics_process(delta: float) -> void:
 
 				var delta_pos := mb.sim_pos - ma.sim_pos
 				var dist := delta_pos.length()
-
-				# Directional radius along collision vector delta_pos
-				var normal: Vector2 = delta_pos / dist if dist > 0.001 else Vector2(0.0, -1.0)
-				var nx2 := normal.x * normal.x
-				var ny2 := normal.y * normal.y
-
-				var denom_a := (nx2 / (ma.radius_x * ma.radius_x)) + (ny2 / (ma.radius_y * ma.radius_y))
-				var dir_r_a: float = 1.0 / sqrt(denom_a) if denom_a > 0.0001 else ma.radius
-
-				var denom_b := (nx2 / (mb.radius_x * mb.radius_x)) + (ny2 / (mb.radius_y * mb.radius_y))
-				var dir_r_b: float = 1.0 / sqrt(denom_b) if denom_b > 0.0001 else mb.radius
-
-				var min_dist: float = dir_r_a + dir_r_b
+				var min_dist: float = ma.radius + mb.radius
 
 				# Same tier monsters: Trigger merge on touch
 				if ma.tier == mb.tier:
@@ -547,11 +533,12 @@ func _physics_process(delta: float) -> void:
 					if overlap <= 0.15:
 						continue
 
-					var a_on_floor := (ma.sim_pos.y >= FLOOR_Y - ma.radius_y - 2.0)
-					var b_on_floor := (mb.sim_pos.y >= FLOOR_Y - mb.radius_y - 2.0)
+					var normal: Vector2 = delta_pos / dist if dist > 0.001 else Vector2(0.0, -1.0)
+					var a_on_floor := (ma.sim_pos.y >= FLOOR_Y - ma.radius - 2.0)
+					var b_on_floor := (mb.sim_pos.y >= FLOOR_Y - mb.radius - 2.0)
 
 					# Break symmetry only for active falling impacts that are almost perfectly vertical
-					if absf(delta_pos.x) < 2.0 and (not a_on_floor and ma.sim_vel.y > 60.0 or not b_on_floor and mb.sim_vel.y > 60.0):
+					if absf(delta_pos.x) < 2.0 and ((not a_on_floor and ma.sim_vel.y > 60.0) or (not b_on_floor and mb.sim_vel.y > 60.0)):
 						var room_left := minf(ma.sim_pos.x - WALL_LEFT, mb.sim_pos.x - WALL_LEFT)
 						var room_right := minf(WALL_RIGHT - ma.sim_pos.x, WALL_RIGHT - mb.sim_pos.x)
 						var dir_sign := 1.0 if room_right >= room_left else -1.0
@@ -573,15 +560,15 @@ func _physics_process(delta: float) -> void:
 					mb.sim_pos += normal * (move_amt * ratio_b)
 
 					# Clamp inside container walls and floor
-					ma.sim_pos.x = clampf(ma.sim_pos.x, WALL_LEFT + ma.radius_x + 1.0, WALL_RIGHT - ma.radius_x - 1.0)
-					ma.sim_pos.y = minf(ma.sim_pos.y, FLOOR_Y - ma.radius_y)
-					mb.sim_pos.x = clampf(mb.sim_pos.x, WALL_LEFT + mb.radius_x + 1.0, WALL_RIGHT - mb.radius_x - 1.0)
-					mb.sim_pos.y = minf(mb.sim_pos.y, FLOOR_Y - mb.radius_y)
+					ma.sim_pos.x = clampf(ma.sim_pos.x, WALL_LEFT + ma.radius + 1.0, WALL_RIGHT - ma.radius - 1.0)
+					ma.sim_pos.y = minf(ma.sim_pos.y, FLOOR_Y - ma.radius)
+					mb.sim_pos.x = clampf(mb.sim_pos.x, WALL_LEFT + mb.radius + 1.0, WALL_RIGHT - mb.radius - 1.0)
+					mb.sim_pos.y = minf(mb.sim_pos.y, FLOOR_Y - mb.radius)
 
 					if pass_idx == 0:
 						var rel_vel := mb.sim_vel - ma.sim_vel
 						var v_norm := rel_vel.dot(normal)
-						if v_norm < -45.0:
+						if v_norm < -50.0:
 							# High-speed impact bounce
 							var bounce_factor: float = 0.08 if v_norm < -120.0 else 0.0
 							var impulse := -(1.0 + bounce_factor) * v_norm
@@ -589,8 +576,8 @@ func _physics_process(delta: float) -> void:
 							mb.sim_vel += normal * (impulse * ratio_b)
 						elif v_norm < 0.0:
 							# Resting contact damping: absorb relative velocity along normal to stop vibration
-							ma.sim_vel -= normal * (v_norm * ratio_a * 0.6)
-							mb.sim_vel += normal * (v_norm * ratio_b * 0.6)
+							ma.sim_vel -= normal * (v_norm * ratio_a * 0.7)
+							mb.sim_vel += normal * (v_norm * ratio_b * 0.7)
 
 					ma.has_landed = true
 					mb.has_landed = true
@@ -601,7 +588,7 @@ func _physics_process(delta: float) -> void:
 		if not is_instance_valid(m) or m.is_merging:
 			continue
 		var move_delta: Vector2 = m.sim_pos - prev_positions[i]
-		var on_floor := (m.sim_pos.y >= FLOOR_Y - m.radius_y - 1.0)
+		var on_floor := (m.sim_pos.y >= FLOOR_Y - m.radius - 1.0)
 
 		if on_floor:
 			m.sim_rot = 0.0
@@ -610,7 +597,10 @@ func _physics_process(delta: float) -> void:
 		elif m.has_landed:
 			# Rotate only when actively falling downward AND rolling left/right off another monster
 			if move_delta.y > 0.35 and absf(move_delta.x) > 0.50:
-				m.sim_rot += clampf((move_delta.x / m.radius_x) * 0.45, -0.05, 0.05)
+				m.sim_rot += clampf((move_delta.x / m.radius) * 0.45, -0.05, 0.05)
+			# Resting sleep damping: zero out lingering micro-velocities in crowded stacks
+			if m.sim_vel.length() < 18.0:
+				m.sim_vel = Vector2.ZERO
 
 		m.global_position = m.sim_pos
 		m.rotation = m.sim_rot
@@ -634,7 +624,7 @@ func _physics_process(delta: float) -> void:
 		if not is_instance_valid(m) or m.is_merging:
 			continue
 		if m.has_landed and m.life_time > 0.6:
-			var top_edge: float = m.sim_pos.y - m.radius_y * 0.70
+			var top_edge: float = m.sim_pos.y - m.radius * 0.70
 			if top_edge < DANGER_Y:
 				m.danger_time += delta
 				var ratio := clampf(m.danger_time / DANGER_LIMIT_TIME, 0.0, 1.0)
@@ -669,10 +659,14 @@ func _load_save_data() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SAVE_PATH) == OK:
 		best_score = int(cfg.get_value("stats", "best_score", 0))
+		current_pack_idx = clampi(int(cfg.get_value("stats", "pack_idx", 0)), 0, MonsterData.PACKS.size() - 1)
 
 func _save_best_score() -> void:
 	var cfg := ConfigFile.new()
+	if cfg.load(SAVE_PATH) != OK:
+		cfg = ConfigFile.new()
 	cfg.set_value("stats", "best_score", best_score)
+	cfg.set_value("stats", "pack_idx", current_pack_idx)
 	cfg.save(SAVE_PATH)
 
 func _draw() -> void:

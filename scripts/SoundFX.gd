@@ -15,6 +15,11 @@ var _snd_warning: AudioStreamWAV
 var _snd_game_over: AudioStreamWAV
 var _snd_mega: AudioStreamWAV
 var _merge_sounds: Array[AudioStreamWAV] = []
+var _bounce_sound_cooldown: float = 0.0
+
+func _process(delta: float) -> void:
+	if _bounce_sound_cooldown > 0.0:
+		_bounce_sound_cooldown -= delta
 
 func _ready() -> void:
 	for i in range(8):
@@ -56,7 +61,10 @@ func play_drop() -> void:
 	_play_stream(_snd_drop, randf_range(0.95, 1.06), -4.0)
 
 func play_bounce(speed: float) -> void:
-	var vol := clampf(remap(speed, 80.0, 500.0, -18.0, -6.0), -18.0, -6.0)
+	if speed < 120.0 or _bounce_sound_cooldown > 0.0:
+		return
+	_bounce_sound_cooldown = 0.16
+	var vol := clampf(remap(speed, 120.0, 550.0, -18.0, -6.0), -18.0, -6.0)
 	_play_stream(_snd_bounce, randf_range(0.9, 1.15), vol)
 
 func play_click() -> void:

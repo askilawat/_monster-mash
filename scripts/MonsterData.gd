@@ -161,23 +161,23 @@ static func get_monster_radii(monster_id: int, base_radius: float) -> Vector2:
 	return Vector2(rx, ry)
 
 static func get_sprite_transform_for_radius(monster_id: int, target_radius: float) -> Dictionary:
-	var radii: Vector2 = get_monster_radii(monster_id, target_radius)
-	return get_sprite_transform(monster_id, radii.x, radii.y)
-
-static func get_sprite_transform(monster_id: int, rx: float, ry: float) -> Dictionary:
 	var m: Array = PNG_METRICS.get(monster_id, [276.0, 276.0, 240.0, 240.0])
 	var bw: float = m[0]
 	var bh: float = m[1]
 	var cx: float = m[2]
 	var cy: float = m[3]
-	var scale_x: float = (rx * 2.0 * 0.98) / maxf(bw, 1.0)
-	var scale_y: float = (ry * 2.0 * 0.98) / maxf(bh, 1.0)
-	var scale_factor: float = minf(scale_x, scale_y)
+	# Average body diameter fits the collision circle snugly so monsters touch with zero floating gap
+	var avg_dim: float = (bw + bh) * 0.5
+	var target_diameter: float = target_radius * 2.0
+	var scale_factor: float = target_diameter / maxf(avg_dim, 1.0)
 	var offset := Vector2(240.0 - cx, 240.0 - cy) * scale_factor
 	return {
 		"scale": Vector2(scale_factor, scale_factor),
 		"offset": offset
 	}
+
+static func get_sprite_transform(monster_id: int, rx: float, ry: float) -> Dictionary:
+	return get_sprite_transform_for_radius(monster_id, (rx + ry) * 0.5)
 
 static func get_font(italic: bool = false) -> Font:
 	if italic:

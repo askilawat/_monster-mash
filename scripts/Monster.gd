@@ -87,12 +87,10 @@ func refresh_pack(new_pack_idx: int) -> void:
 	play_pop_animation(false)
 
 func _apply_tier_config() -> void:
-	var base_r: float = MonsterData.TIER_RADII[tier]
+	radius = MonsterData.TIER_RADII[tier]
+	radius_x = radius
+	radius_y = radius
 	monster_id = MonsterData.get_monster_id(tier, pack_idx)
-	var radii: Vector2 = MonsterData.get_monster_radii(monster_id, base_r)
-	radius_x = radii.x
-	radius_y = radii.y
-	radius = (radii.x + radii.y) * 0.5
 	mass = MonsterData.TIER_MASSES[tier]
 
 	if _collision_shape == null:
@@ -102,14 +100,9 @@ func _apply_tier_config() -> void:
 			_collision_shape.name = "CollisionShape2D"
 			add_child(_collision_shape)
 
-	# 16-point ConvexPolygon ellipse matching the exact visual shape of the monster
-	var poly := ConvexPolygonShape2D.new()
-	var pts: PackedVector2Array = []
-	for k in range(16):
-		var a := float(k) * TAU / 16.0
-		pts.append(Vector2(cos(a) * radius_x, sin(a) * radius_y))
-	poly.points = pts
-	_collision_shape.shape = poly
+	var circle := CircleShape2D.new()
+	circle.radius = radius
+	_collision_shape.shape = circle
 
 	if _visual_root == null:
 		_visual_root = get_node_or_null("VisualRoot") as Node2D
@@ -127,7 +120,7 @@ func _apply_tier_config() -> void:
 
 	var tex: Texture2D = MonsterData.get_texture(monster_id)
 	_sprite.texture = tex
-	var tf: Dictionary = MonsterData.get_sprite_transform(monster_id, radius_x, radius_y)
+	var tf: Dictionary = MonsterData.get_sprite_transform_for_radius(monster_id, radius)
 	_base_sprite_scale = tf["scale"]
 	_sprite.scale = _base_sprite_scale
 	_sprite.position = tf["offset"]
@@ -200,6 +193,7 @@ func _physics_process(delta: float) -> void:
 func _on_body_entered(body: Node) -> void:
 	if is_merging:
 		return
+	var was_already_landed := has_landed
 	if body is Monster:
 		var other := body as Monster
 		has_landed = true
@@ -218,15 +212,14 @@ func _on_body_entered(body: Node) -> void:
 			])
 
 	var spd := linear_velocity.length()
-	if not has_landed:
-		has_landed = true
-		if spd > 90.0:
+	if not was_already_landed:
+		if spd > 140.0:
 			play_impact_squash(spd)
 			if _bounce_cooldown <= 0.0:
-				_bounce_cooldown = 0.12
+				_bounce_cooldown = 0.22
 				bounce_occurred.emit(spd)
-	elif spd > 180.0 and _bounce_cooldown <= 0.0:
-		_bounce_cooldown = 0.14
+	elif spd > 240.0 and _bounce_cooldown <= 0.0:
+		_bounce_cooldown = 0.22
 		play_impact_squash(spd * 0.6)
 		bounce_occurred.emit(spd * 0.7)
 
@@ -235,5 +228,5 @@ func _draw() -> void:
 	if danger_time > 0.25:
 		var pulse := 0.55 + 0.45 * sin(Time.get_ticks_msec() * 0.018)
 		var warn_col := Color(1.0, 0.18, 0.22, pulse * 0.85)
-		draw_arc(Vector2.ZERO, maxf(radius_x, radius_y) + 4.0, 0.0, TAU, 48, warn_col, 4.5, true)
+		draw_arc(Vector2.ZERO, radius + 4.0, 0.0, TAU, 48, warn_col, 4.5, true)
 
