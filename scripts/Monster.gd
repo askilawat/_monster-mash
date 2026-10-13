@@ -68,6 +68,7 @@ func setup_monster(new_tier: int, new_pack_idx: int, is_merged_spawn: bool = fal
 	can_sleep = false
 	sleeping = false
 	freeze = false
+	sim_pos = position
 	_apply_tier_config()
 	print("[MONSTER #%d] Configured -> Tier %d (%s), Radius: %.1f, Mass: %.1f, MergedSpawn: %s" % [
 		get_instance_id(), tier, MonsterData.get_monster_name(tier, pack_idx), radius, mass, str(is_merged_spawn)
@@ -145,86 +146,17 @@ func play_impact_squash(intensity: float) -> void:
 	tw.tween_property(_visual_root, "scale", Vector2(1.0 + amt, 1.0 - amt * 0.85), 0.05)
 	tw.tween_property(_visual_root, "scale", Vector2.ONE, 0.12).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
-var _prev_pos: Vector2 = Vector2.ZERO
-var _has_prev_pos: bool = false
+var sim_pos: Vector2 = Vector2.ZERO
+var sim_vel: Vector2 = Vector2.ZERO
+var sim_rot: float = 0.0
 
 func _integrate_forces(state: PhysicsDirectBodyState2D) -> void:
 	if is_merging:
 		return
-
-	var dt := state.step
-
-	# CONTINUOUS GRAVITY: Accelerate downwards whenever in the air
-	var g_acc: float = 980.0 * gravity_scale
-	if state.total_gravity.y < 500.0:
-		state.linear_velocity.y += g_acc * dt
-
-	state.sleeping = false
-
-	# Snappy drop downward kick during the first 0.35s of life
-	if not has_landed and life_time < 0.35 and state.linear_velocity.y < 260.0:
-		state.linear_velocity.y = maxf(state.linear_velocity.y + 450.0 * dt, 260.0)
-
-	var cur_xf := state.transform
-	var cur_pos := cur_xf.origin + state.linear_velocity * dt
-	var cur_rot: float = cur_xf.get_rotation()
-
-	# Container wall limits (WALL_LEFT=16.0, WALL_RIGHT=704.0)
-	var min_x: float = 16.0 + radius + 1.0
-	var max_x: float = 704.0 - radius - 1.0
-	var floor_limit: float = 1150.0 - radius
-
-	# Wall collision
-	if cur_pos.x < min_x:
-		cur_pos.x = min_x
-		if state.linear_velocity.x < 0.0:
-			state.linear_velocity.x = -state.linear_velocity.x * 0.18
-	elif cur_pos.x > max_x:
-		cur_pos.x = max_x
-		if state.linear_velocity.x > 0.0:
-			state.linear_velocity.x = -state.linear_velocity.x * 0.18
-
-	# Floor collision
-	var on_floor: bool = false
-	if cur_pos.y >= floor_limit - 1.0:
-		cur_pos.y = floor_limit
-		on_floor = true
-		if state.linear_velocity.y > 0.0:
-			state.linear_velocity.y = 0.0
-		# Dampen horizontal slide on floor so it settles quickly
-		state.linear_velocity.x = move_toward(state.linear_velocity.x, 0.0, 680.0 * dt)
-		if absf(state.linear_velocity.x) < 12.0:
-			state.linear_velocity.x = 0.0
-		if not has_landed:
-			has_landed = true
-			var spd := state.linear_velocity.length()
-			if spd > 90.0:
-				play_impact_squash(spd)
-				bounce_occurred.emit(spd)
-	else:
-		# Subtle horizontal air/stack damping
-		state.linear_velocity.x = move_toward(state.linear_velocity.x, 0.0, 120.0 * dt)
-		if absf(state.linear_velocity.x) < 6.0:
-			state.linear_velocity.x = 0.0
-
-	# Track actual frame-to-frame movement (including collision separation)
-	if not _has_prev_pos:
-		_prev_pos = cur_pos
-		_has_prev_pos = true
-	var move_delta: Vector2 = cur_pos - _prev_pos
-	_prev_pos = cur_pos
-
-	# ROTATION RULE:
-	# - Never rotate on the floor
-	# - Never rotate when falling straight down or when settled with nowhere to fall left/right
-	# - Only rotate gently while actively falling downward AND rolling left/right off another monster
+	state.transform = Transform2D(sim_rot, sim_pos)
+	state.linear_velocity = sim_vel
 	state.angular_velocity = 0.0
-	if has_landed and not on_floor:
-		if move_delta.y > 0.35 and absf(move_delta.x) > 0.50:
-			var roll_step: float = clampf((move_delta.x / radius) * 0.45, -0.05, 0.05)
-			cur_rot += roll_step
-
-	state.transform = Transform2D(cur_rot, cur_pos)
+	state.sleeping = false
 
 var _debug_tick: int = 0
 

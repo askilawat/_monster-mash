@@ -71,8 +71,8 @@ func _draw() -> void:
 	draw_circle(Vector2(VIEW_W * 0.5, 520.0), 210.0, Color(0.48, 0.32, 0.82, 0.18))
 
 	# Bottom decorative ground
-	draw_rect(Rect2(0, 1130, VIEW_W, 150), Color("#2d1b4e"))
-	draw_rect(Rect2(0, 1130, VIEW_W, 14), Color("#8e65f0"))
+	draw_rect(Rect2(0, 1225, VIEW_W, 95), Color("#2d1b4e"))
+	draw_rect(Rect2(0, 1225, VIEW_W, 14), Color("#8e65f0"))
 
 	# Title Text
 	if font_reg != null:

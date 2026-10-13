@@ -6,7 +6,7 @@ const VIEW_H: float = 1280.0
 
 const WALL_LEFT: float = 16.0
 const WALL_RIGHT: float = 704.0
-const FLOOR_Y: float = 1150.0
+const FLOOR_Y: float = 1225.0
 const DROP_Y: float = 205.0
 const DANGER_Y: float = 290.0
 
@@ -236,9 +236,11 @@ func _drop_current_monster() -> void:
 		current_tier, MonsterData.get_monster_name(current_tier, current_pack_idx), spawn_pos.x, spawn_pos.y
 	])
 	var m: Monster = _spawn_monster(current_tier, spawn_pos, false)
+	m.sim_pos = spawn_pos
+	m.sim_vel = Vector2(0.0, 260.0)
+	m.sim_rot = 0.0
 	m.angular_velocity = 0.0
-	m.linear_velocity = Vector2(0.0, 240.0)
-	m.apply_central_impulse(Vector2(0.0, 260.0))
+	m.linear_velocity = m.sim_vel
 
 	if current_tier > highest_tier_reached:
 		highest_tier_reached = current_tier
@@ -255,6 +257,8 @@ func _spawn_monster(tier: int, pos: Vector2, is_merged: bool) -> Monster:
 	m.tier = tier
 	m.pack_idx = current_pack_idx
 	m.position = pos
+	m.sim_pos = pos
+	m.sim_rot = 0.0
 	m.setup_monster(tier, current_pack_idx, is_merged)
 	m.merge_requested.connect(_on_monster_merge_requested)
 	m.bounce_occurred.connect(_on_monster_bounce)
@@ -293,7 +297,7 @@ func _execute_merge(monster_a: Monster, monster_b: Monster) -> void:
 		return
 
 	var merged_tier: int = monster_a.tier
-	var mid_pos: Vector2 = (monster_a.global_position + monster_b.global_position) * 0.5
+	var mid_pos: Vector2 = (monster_a.sim_pos + monster_b.sim_pos) * 0.5
 
 	monster_a.queue_free()
 	monster_b.queue_free()
@@ -322,7 +326,10 @@ func _execute_merge(monster_a: Monster, monster_b: Monster) -> void:
 			merged_tier, next_t, MonsterData.get_monster_name(next_t, current_pack_idx), combo_bonus, combo_count
 		])
 		var spawned: Monster = _spawn_monster(next_t, clamped_pos, true)
-		spawned.linear_velocity = Vector2(0.0, -60.0)
+		spawned.sim_pos = clamped_pos
+		spawned.sim_vel = Vector2(0.0, -60.0)
+		spawned.sim_rot = 0.0
+		spawned.linear_velocity = spawned.sim_vel
 		spawned.angular_velocity = 0.0
 
 		if next_t > highest_tier_reached:
@@ -395,41 +402,95 @@ func _physics_process(delta: float) -> void:
 	for child in _monsters_container.get_children():
 		if child is Monster:
 			var m := child as Monster
-			if not m.is_merging:
+			if is_instance_valid(m) and not m.is_merging:
 				monsters.append(m)
 
-	# 1. Circle collision & Anti-overlap separation solver (2 passes for rock-solid stability)
 	var count := monsters.size()
-	for pass_idx in range(2):
+	if count == 0:
+		return
+
+	# Step 1: Advance gravity & velocity for all monsters
+	var prev_positions: Array[Vector2] = []
+	prev_positions.resize(count)
+	for i in range(count):
+		var m: Monster = monsters[i]
+		prev_positions[i] = m.sim_pos
+
+		# Continuous downward gravity
+		m.sim_vel.y += 980.0 * m.gravity_scale * delta
+		if not m.has_landed and m.life_time < 0.35 and m.sim_vel.y < 260.0:
+			m.sim_vel.y = maxf(m.sim_vel.y + 450.0 * delta, 260.0)
+
+		m.sim_pos += m.sim_vel * delta
+
+		var min_x: float = WALL_LEFT + m.radius + 1.0
+		var max_x: float = WALL_RIGHT - m.radius - 1.0
+		var floor_limit: float = FLOOR_Y - m.radius
+
+		if m.sim_pos.x < min_x:
+			m.sim_pos.x = min_x
+			if m.sim_vel.x < 0.0:
+				m.sim_vel.x = -m.sim_vel.x * 0.15
+		elif m.sim_pos.x > max_x:
+			m.sim_pos.x = max_x
+			if m.sim_vel.x > 0.0:
+				m.sim_vel.x = -m.sim_vel.x * 0.15
+
+		if m.sim_pos.y >= floor_limit:
+			m.sim_pos.y = floor_limit
+			if m.sim_vel.y > 0.0:
+				m.sim_vel.y = 0.0
+			m.sim_vel.x = move_toward(m.sim_vel.x, 0.0, 720.0 * delta)
+			if absf(m.sim_vel.x) < 12.0:
+				m.sim_vel.x = 0.0
+			if not m.has_landed:
+				m.has_landed = true
+				var spd := m.sim_vel.length()
+				if spd > 90.0:
+					m.play_impact_squash(spd)
+					_on_monster_bounce(spd)
+		else:
+			m.sim_vel.x = move_toward(m.sim_vel.x, 0.0, 130.0 * delta)
+			if absf(m.sim_vel.x) < 6.0:
+				m.sim_vel.x = 0.0
+
+	# Step 2: 8 Relaxation Passes of Circle-to-Circle Anti-Overlap & Roll-Around Solver
+	for pass_idx in range(8):
 		for i in range(count):
 			var ma: Monster = monsters[i]
 			if not is_instance_valid(ma) or ma.is_merging:
 				continue
-			var pos_a: Vector2 = ma.global_position
 			var r_a: float = ma.radius
 
 			for j in range(i + 1, count):
 				var mb: Monster = monsters[j]
 				if not is_instance_valid(mb) or mb.is_merging:
 					continue
-				var pos_b: Vector2 = mb.global_position
 				var r_b: float = mb.radius
 
-				var delta_pos := pos_b - pos_a
+				var delta_pos := mb.sim_pos - ma.sim_pos
 				var dist := delta_pos.length()
-				var min_dist := r_a + r_b
+				var min_dist := r_a + r_b + 1.0
 
 				# Same tier monsters: Trigger merge on touch
 				if ma.tier == mb.tier:
-					if dist <= min_dist + 2.5:
+					if dist <= r_a + r_b + 3.0:
 						_on_monster_merge_requested(ma, mb)
 						break
 					continue
 
-				# Different tier monsters: STRICT ZERO-OVERLAP SEPARATION
+				# Different tier monsters: STRICT ZERO-OVERLAP & ROLL-AROUND SEPARATION
 				if dist < min_dist:
-					var overlap := min_dist - dist
-					var normal: Vector2 = delta_pos / dist if dist > 0.001 else Vector2(randf_range(-0.5, 0.5), -1.0).normalized()
+					# If one monster is directly above another (same X), deflect sideways so it rolls around!
+					if absf(delta_pos.x) < 6.0:
+						var room_left := minf(ma.sim_pos.x - WALL_LEFT, mb.sim_pos.x - WALL_LEFT)
+						var room_right := minf(WALL_RIGHT - ma.sim_pos.x, WALL_RIGHT - mb.sim_pos.x)
+						var dir_sign := 1.0 if room_right >= room_left else -1.0
+						delta_pos.x = 6.0 * dir_sign
+						dist = delta_pos.length()
+
+					var normal: Vector2 = delta_pos / dist if dist > 0.001 else Vector2(1.0, 0.0)
+					var overlap: float = min_dist - dist
 
 					var mass_a: float = maxf(ma.mass, 0.1)
 					var mass_b: float = maxf(mb.mass, 0.1)
@@ -437,58 +498,82 @@ func _physics_process(delta: float) -> void:
 					var ratio_a: float = mass_b / total_mass
 					var ratio_b: float = mass_a / total_mass
 
-					# Displace positions to eliminate overlap completely
-					pos_a -= normal * (overlap * ratio_a)
-					pos_b += normal * (overlap * ratio_b)
+					var a_on_floor := (ma.sim_pos.y >= FLOOR_Y - r_a - 1.5)
+					var b_on_floor := (mb.sim_pos.y >= FLOOR_Y - r_b - 1.5)
 
-					# Keep inside container boundaries
-					pos_a.x = clampf(pos_a.x, WALL_LEFT + r_a + 1.0, WALL_RIGHT - r_a - 1.0)
-					pos_a.y = minf(pos_a.y, FLOOR_Y - r_a)
-					pos_b.x = clampf(pos_b.x, WALL_LEFT + r_b + 1.0, WALL_RIGHT - r_b - 1.0)
-					pos_b.y = minf(pos_b.y, FLOOR_Y - r_b)
+					# Displace positions so circles never overlap
+					ma.sim_pos -= normal * (overlap * ratio_a)
+					mb.sim_pos += normal * (overlap * ratio_b)
 
-					# If clamping against floor/walls left residual overlap, push the upper/freer monster out
-					var rem_delta := pos_b - pos_a
+					# Clamp inside container walls and floor
+					ma.sim_pos.x = clampf(ma.sim_pos.x, WALL_LEFT + r_a + 1.0, WALL_RIGHT - r_a - 1.0)
+					ma.sim_pos.y = minf(ma.sim_pos.y, FLOOR_Y - r_a)
+					mb.sim_pos.x = clampf(mb.sim_pos.x, WALL_LEFT + r_b + 1.0, WALL_RIGHT - r_b - 1.0)
+					mb.sim_pos.y = minf(mb.sim_pos.y, FLOOR_Y - r_b)
+
+					# If wall or floor clamping left any residual overlap, push the freer/upper monster out
+					var rem_delta := mb.sim_pos - ma.sim_pos
 					var rem_dist := rem_delta.length()
 					if rem_dist < min_dist and rem_dist > 0.001:
 						var rem_overlap := min_dist - rem_dist
 						var rem_n := rem_delta / rem_dist
-						if pos_a.y >= pos_b.y:
-							pos_b += rem_n * rem_overlap
-							pos_b.x = clampf(pos_b.x, WALL_LEFT + r_b + 1.0, WALL_RIGHT - r_b - 1.0)
-							pos_b.y = minf(pos_b.y, FLOOR_Y - r_b)
+						if ma.sim_pos.y >= mb.sim_pos.y:
+							mb.sim_pos += rem_n * rem_overlap
+							mb.sim_pos.x = clampf(mb.sim_pos.x, WALL_LEFT + r_b + 1.0, WALL_RIGHT - r_b - 1.0)
+							mb.sim_pos.y = minf(mb.sim_pos.y, FLOOR_Y - r_b)
 						else:
-							pos_a -= rem_n * rem_overlap
-							pos_a.x = clampf(pos_a.x, WALL_LEFT + r_a + 1.0, WALL_RIGHT - r_a - 1.0)
-							pos_a.y = minf(pos_a.y, FLOOR_Y - r_a)
+							ma.sim_pos -= rem_n * rem_overlap
+							ma.sim_pos.x = clampf(ma.sim_pos.x, WALL_LEFT + r_a + 1.0, WALL_RIGHT - r_a - 1.0)
+							ma.sim_pos.y = minf(ma.sim_pos.y, FLOOR_Y - r_a)
 
-					ma.global_position = pos_a
-					mb.global_position = pos_b
+					if pass_idx == 0:
+						var rel_vel := mb.sim_vel - ma.sim_vel
+						var v_norm := rel_vel.dot(normal)
+						if v_norm < 0.0:
+							var bounce_factor: float = 0.12 if absf(v_norm) > 75.0 else 0.0
+							var impulse := -(1.0 + bounce_factor) * v_norm
+							ma.sim_vel -= normal * (impulse * ratio_a)
+							mb.sim_vel += normal * (impulse * ratio_b)
 
-					PhysicsServer2D.body_set_state(
-						ma.get_rid(),
-						PhysicsServer2D.BODY_STATE_TRANSFORM,
-						Transform2D(ma.rotation, pos_a)
-					)
-					PhysicsServer2D.body_set_state(
-						mb.get_rid(),
-						PhysicsServer2D.BODY_STATE_TRANSFORM,
-						Transform2D(mb.rotation, pos_b)
-					)
+						# Give a gentle sideways slide velocity when rolling off the top of another monster
+						if absf(normal.y) > 0.35:
+							var slide_push: float = normal.x * 95.0
+							if ma.sim_pos.y < mb.sim_pos.y and not a_on_floor:
+								ma.sim_vel.x -= slide_push * delta * 12.0
+							elif mb.sim_pos.y < ma.sim_pos.y and not b_on_floor:
+								mb.sim_vel.x += slide_push * delta * 12.0
 
-					# Resolve normal velocity without micro-bouncing when resting
-					var rel_vel := mb.linear_velocity - ma.linear_velocity
-					var v_norm := rel_vel.dot(normal)
-					if v_norm < 0.0:
-						var bounce_factor: float = 0.12 if absf(v_norm) > 65.0 else 0.0
-						var impulse := -(1.0 + bounce_factor) * v_norm
-						ma.linear_velocity -= normal * (impulse * ratio_a)
-						mb.linear_velocity += normal * (impulse * ratio_b)
-
-					ma.angular_velocity = 0.0
-					mb.angular_velocity = 0.0
 					ma.has_landed = true
 					mb.has_landed = true
+
+	# Step 3: Commit final non-overlapping positions & rotation to nodes and PhysicsServer2D
+	for i in range(count):
+		var m: Monster = monsters[i]
+		if not is_instance_valid(m) or m.is_merging:
+			continue
+		var move_delta: Vector2 = m.sim_pos - prev_positions[i]
+		var on_floor := (m.sim_pos.y >= FLOOR_Y - m.radius - 1.0)
+
+		# Rotate only when actively falling downward AND rolling left/right off another monster
+		if m.has_landed and not on_floor:
+			if move_delta.y > 0.35 and absf(move_delta.x) > 0.50:
+				m.sim_rot += clampf((move_delta.x / m.radius) * 0.45, -0.05, 0.05)
+
+		m.global_position = m.sim_pos
+		m.rotation = m.sim_rot
+		m.linear_velocity = m.sim_vel
+		m.angular_velocity = 0.0
+
+		PhysicsServer2D.body_set_state(
+			m.get_rid(),
+			PhysicsServer2D.BODY_STATE_TRANSFORM,
+			Transform2D(m.sim_rot, m.sim_pos)
+		)
+		PhysicsServer2D.body_set_state(
+			m.get_rid(),
+			PhysicsServer2D.BODY_STATE_LINEAR_VELOCITY,
+			m.sim_vel
+		)
 
 	# 2. Danger Line evaluation
 	var highest_danger: float = 0.0

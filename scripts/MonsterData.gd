@@ -158,9 +158,9 @@ static func get_sprite_transform_for_radius(monster_id: int, target_radius: floa
 	var bh: float = m[1]
 	var cx: float = m[2]
 	var cy: float = m[3]
-	# Use geometric/average visual diameter so slightly wider/taller monsters match the circle collider closely
-	var effective_diameter: float = sqrt(bw * bh) * 0.94
-	var desired_diameter: float = target_radius * 2.0
+	# Fit the largest bounding dimension inside the circle so sprites never visually overlap neighbors
+	var effective_diameter: float = maxf(bw, bh)
+	var desired_diameter: float = target_radius * 1.94
 	var scale_factor: float = desired_diameter / maxf(effective_diameter, 1.0)
 	# Offset relative to 480x480 image center (240, 240)
 	var offset := Vector2(240.0 - cx, 240.0 - cy) * scale_factor
