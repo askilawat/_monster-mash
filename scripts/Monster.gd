@@ -33,12 +33,12 @@ func _ready() -> void:
 	freeze = false
 
 	var mat := PhysicsMaterial.new()
-	mat.bounce = 0.18
-	mat.friction = 0.52
+	mat.bounce = 0.12
+	mat.friction = 0.65
 	physics_material_override = mat
 	gravity_scale = 1.25
-	linear_damp = 0.06
-	angular_damp = 0.05
+	linear_damp = 0.15
+	angular_damp = 8.0
 
 	_collision_shape = get_node_or_null("CollisionShape2D") as CollisionShape2D
 	if _collision_shape == null:
@@ -145,56 +145,84 @@ func play_impact_squash(intensity: float) -> void:
 	tw.tween_property(_visual_root, "scale", Vector2(1.0 + amt, 1.0 - amt * 0.85), 0.05)
 	tw.tween_property(_visual_root, "scale", Vector2.ONE, 0.12).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
+var _prev_pos: Vector2 = Vector2.ZERO
+var _has_prev_pos: bool = false
+
 func _integrate_forces(state: PhysicsDirectBodyState2D) -> void:
 	if is_merging:
 		return
 
+	var dt := state.step
+
 	# CONTINUOUS GRAVITY: Accelerate downwards whenever in the air
 	var g_acc: float = 980.0 * gravity_scale
 	if state.total_gravity.y < 500.0:
-		state.linear_velocity.y += g_acc * state.step
+		state.linear_velocity.y += g_acc * dt
 
 	state.sleeping = false
 
 	# Snappy drop downward kick during the first 0.35s of life
 	if not has_landed and life_time < 0.35 and state.linear_velocity.y < 260.0:
-		state.linear_velocity.y = maxf(state.linear_velocity.y + 450.0 * state.step, 260.0)
+		state.linear_velocity.y = maxf(state.linear_velocity.y + 450.0 * dt, 260.0)
 
-	var dt := state.step
 	var cur_xf := state.transform
 	var cur_pos := cur_xf.origin + state.linear_velocity * dt
-
-	# Continuous rotation integration so the sprite rolls and rotates visibly
-	var cur_rot: float = cur_xf.get_rotation() + state.angular_velocity * dt
+	var cur_rot: float = cur_xf.get_rotation()
 
 	# Container wall limits (WALL_LEFT=16.0, WALL_RIGHT=704.0)
 	var min_x: float = 16.0 + radius + 1.0
 	var max_x: float = 704.0 - radius - 1.0
 	var floor_limit: float = 1150.0 - radius
 
-	# Wall collision with bounce and induced rolling spin
+	# Wall collision
 	if cur_pos.x < min_x:
 		cur_pos.x = min_x
 		if state.linear_velocity.x < 0.0:
-			state.linear_velocity.x = -state.linear_velocity.x * 0.25
-			state.angular_velocity += (state.linear_velocity.y / radius) * 0.15
+			state.linear_velocity.x = -state.linear_velocity.x * 0.18
 	elif cur_pos.x > max_x:
 		cur_pos.x = max_x
 		if state.linear_velocity.x > 0.0:
-			state.linear_velocity.x = -state.linear_velocity.x * 0.25
-			state.angular_velocity -= (state.linear_velocity.y / radius) * 0.15
+			state.linear_velocity.x = -state.linear_velocity.x * 0.18
 
-	# Floor collision with bounce and landed state
-	if cur_pos.y >= floor_limit:
+	# Floor collision
+	var on_floor: bool = false
+	if cur_pos.y >= floor_limit - 1.0:
 		cur_pos.y = floor_limit
+		on_floor = true
 		if state.linear_velocity.y > 0.0:
 			state.linear_velocity.y = 0.0
+		# Dampen horizontal slide on floor so it settles quickly
+		state.linear_velocity.x = move_toward(state.linear_velocity.x, 0.0, 680.0 * dt)
+		if absf(state.linear_velocity.x) < 12.0:
+			state.linear_velocity.x = 0.0
 		if not has_landed:
 			has_landed = true
 			var spd := state.linear_velocity.length()
 			if spd > 90.0:
 				play_impact_squash(spd)
 				bounce_occurred.emit(spd)
+	else:
+		# Subtle horizontal air/stack damping
+		state.linear_velocity.x = move_toward(state.linear_velocity.x, 0.0, 120.0 * dt)
+		if absf(state.linear_velocity.x) < 6.0:
+			state.linear_velocity.x = 0.0
+
+	# Track actual frame-to-frame movement (including collision separation)
+	if not _has_prev_pos:
+		_prev_pos = cur_pos
+		_has_prev_pos = true
+	var move_delta: Vector2 = cur_pos - _prev_pos
+	_prev_pos = cur_pos
+
+	# ROTATION RULE:
+	# - Never rotate on the floor
+	# - Never rotate when falling straight down or when settled with nowhere to fall left/right
+	# - Only rotate gently while actively falling downward AND rolling left/right off another monster
+	state.angular_velocity = 0.0
+	if has_landed and not on_floor:
+		if move_delta.y > 0.35 and absf(move_delta.x) > 0.50:
+			var roll_step: float = clampf((move_delta.x / radius) * 0.45, -0.05, 0.05)
+			cur_rot += roll_step
 
 	state.transform = Transform2D(cur_rot, cur_pos)
 

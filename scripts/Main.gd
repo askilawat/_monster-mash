@@ -236,8 +236,8 @@ func _drop_current_monster() -> void:
 		current_tier, MonsterData.get_monster_name(current_tier, current_pack_idx), spawn_pos.x, spawn_pos.y
 	])
 	var m: Monster = _spawn_monster(current_tier, spawn_pos, false)
-	m.angular_velocity = randf_range(-2.4, 2.4)
-	m.linear_velocity = Vector2(randf_range(-14.0, 14.0), 240.0)
+	m.angular_velocity = 0.0
+	m.linear_velocity = Vector2(0.0, 240.0)
 	m.apply_central_impulse(Vector2(0.0, 260.0))
 
 	if current_tier > highest_tier_reached:
@@ -322,8 +322,8 @@ func _execute_merge(monster_a: Monster, monster_b: Monster) -> void:
 			merged_tier, next_t, MonsterData.get_monster_name(next_t, current_pack_idx), combo_bonus, combo_count
 		])
 		var spawned: Monster = _spawn_monster(next_t, clamped_pos, true)
-		spawned.linear_velocity = Vector2(randf_range(-40.0, 40.0), -85.0)
-		spawned.angular_velocity = randf_range(-3.0, 3.0)
+		spawned.linear_velocity = Vector2(0.0, -60.0)
+		spawned.angular_velocity = 0.0
 
 		if next_t > highest_tier_reached:
 			highest_tier_reached = next_t
@@ -447,6 +447,21 @@ func _physics_process(delta: float) -> void:
 					pos_b.x = clampf(pos_b.x, WALL_LEFT + r_b + 1.0, WALL_RIGHT - r_b - 1.0)
 					pos_b.y = minf(pos_b.y, FLOOR_Y - r_b)
 
+					# If clamping against floor/walls left residual overlap, push the upper/freer monster out
+					var rem_delta := pos_b - pos_a
+					var rem_dist := rem_delta.length()
+					if rem_dist < min_dist and rem_dist > 0.001:
+						var rem_overlap := min_dist - rem_dist
+						var rem_n := rem_delta / rem_dist
+						if pos_a.y >= pos_b.y:
+							pos_b += rem_n * rem_overlap
+							pos_b.x = clampf(pos_b.x, WALL_LEFT + r_b + 1.0, WALL_RIGHT - r_b - 1.0)
+							pos_b.y = minf(pos_b.y, FLOOR_Y - r_b)
+						else:
+							pos_a -= rem_n * rem_overlap
+							pos_a.x = clampf(pos_a.x, WALL_LEFT + r_a + 1.0, WALL_RIGHT - r_a - 1.0)
+							pos_a.y = minf(pos_a.y, FLOOR_Y - r_a)
+
 					ma.global_position = pos_a
 					mb.global_position = pos_b
 
@@ -461,20 +476,17 @@ func _physics_process(delta: float) -> void:
 						Transform2D(mb.rotation, pos_b)
 					)
 
-					# Bounce normal velocities if colliding
+					# Resolve normal velocity without micro-bouncing when resting
 					var rel_vel := mb.linear_velocity - ma.linear_velocity
 					var v_norm := rel_vel.dot(normal)
 					if v_norm < 0.0:
-						var impulse := -(1.0 + 0.18) * v_norm
+						var bounce_factor: float = 0.12 if absf(v_norm) > 65.0 else 0.0
+						var impulse := -(1.0 + bounce_factor) * v_norm
 						ma.linear_velocity -= normal * (impulse * ratio_a)
 						mb.linear_velocity += normal * (impulse * ratio_b)
 
-					# Friction causes mutual rotation (rolling over each other)
-					var tangent := Vector2(-normal.y, normal.x)
-					var v_tangent := rel_vel.dot(tangent)
-					ma.angular_velocity += (v_tangent / r_a) * 0.30
-					mb.angular_velocity -= (v_tangent / r_b) * 0.30
-
+					ma.angular_velocity = 0.0
+					mb.angular_velocity = 0.0
 					ma.has_landed = true
 					mb.has_landed = true
 
