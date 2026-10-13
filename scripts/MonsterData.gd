@@ -151,18 +151,28 @@ static func get_texture(monster_id: int) -> Texture2D:
 		_texture_cache[monster_id] = tex
 	return tex
 
+static func get_monster_radii(monster_id: int, base_radius: float) -> Vector2:
+	var m: Array = PNG_METRICS.get(monster_id, [276.0, 276.0, 240.0, 240.0])
+	var bw: float = m[0]
+	var bh: float = m[1]
+	var aspect: float = clampf(bw / maxf(bh, 1.0), 0.72, 1.38)
+	var rx: float = base_radius * sqrt(aspect)
+	var ry: float = base_radius / sqrt(aspect)
+	return Vector2(rx, ry)
+
 static func get_sprite_transform_for_radius(monster_id: int, target_radius: float) -> Dictionary:
-	# Computes the exact scale and offset so the visible monster art fills a circle of `target_radius`.
+	var radii: Vector2 = get_monster_radii(monster_id, target_radius)
+	return get_sprite_transform(monster_id, radii.x, radii.y)
+
+static func get_sprite_transform(monster_id: int, rx: float, ry: float) -> Dictionary:
 	var m: Array = PNG_METRICS.get(monster_id, [276.0, 276.0, 240.0, 240.0])
 	var bw: float = m[0]
 	var bh: float = m[1]
 	var cx: float = m[2]
 	var cy: float = m[3]
-	# Fit the largest bounding dimension inside the circle so sprites never visually overlap neighbors
-	var effective_diameter: float = maxf(bw, bh)
-	var desired_diameter: float = target_radius * 1.94
-	var scale_factor: float = desired_diameter / maxf(effective_diameter, 1.0)
-	# Offset relative to 480x480 image center (240, 240)
+	var scale_x: float = (rx * 2.0 * 0.98) / maxf(bw, 1.0)
+	var scale_y: float = (ry * 2.0 * 0.98) / maxf(bh, 1.0)
+	var scale_factor: float = minf(scale_x, scale_y)
 	var offset := Vector2(240.0 - cx, 240.0 - cy) * scale_factor
 	return {
 		"scale": Vector2(scale_factor, scale_factor),

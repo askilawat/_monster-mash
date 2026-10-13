@@ -211,8 +211,10 @@ func _pick_spawn_tier(avoid_tier: int = -1) -> int:
 	return 0
 
 func _clamp_dropper_x(raw_x: float) -> float:
-	var r: float = MonsterData.TIER_RADII[current_tier]
-	return clampf(raw_x, WALL_LEFT + r + 4.0, WALL_RIGHT - r - 4.0)
+	var mid: int = MonsterData.get_monster_id(current_tier, current_pack_idx)
+	var base_r: float = MonsterData.TIER_RADII[current_tier]
+	var rx: float = MonsterData.get_monster_radii(mid, base_r).x
+	return clampf(raw_x, WALL_LEFT + rx + 4.0, WALL_RIGHT - rx - 4.0)
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
@@ -364,10 +366,11 @@ func _execute_merge(monster_a: Monster, monster_b: Monster) -> void:
 
 	var next_t: int = merged_tier + 1
 	if next_t < MonsterData.TIER_COUNT:
-		var new_r: float = MonsterData.TIER_RADII[next_t]
+		var new_mid: int = MonsterData.get_monster_id(next_t, current_pack_idx)
+		var new_radii: Vector2 = MonsterData.get_monster_radii(new_mid, MonsterData.TIER_RADII[next_t])
 		var clamped_pos := Vector2(
-			clampf(mid_pos.x, WALL_LEFT + new_r + 2.0, WALL_RIGHT - new_r - 2.0),
-			minf(mid_pos.y, FLOOR_Y - new_r - 2.0)
+			clampf(mid_pos.x, WALL_LEFT + new_radii.x + 2.0, WALL_RIGHT - new_radii.x - 2.0),
+			minf(mid_pos.y, FLOOR_Y - new_radii.y - 2.0)
 		)
 		print("[MERGE EXECUTED] Merged 2x Tier %d -> New Tier %d (%s)! +%d pts, Combo: x%d" % [
 			merged_tier, next_t, MonsterData.get_monster_name(next_t, current_pack_idx), combo_bonus, combo_count
@@ -470,9 +473,9 @@ func _physics_process(delta: float) -> void:
 
 		m.sim_pos += m.sim_vel * delta
 
-		var min_x: float = WALL_LEFT + m.radius + 1.0
-		var max_x: float = WALL_RIGHT - m.radius - 1.0
-		var floor_limit: float = FLOOR_Y - m.radius
+		var min_x: float = WALL_LEFT + m.radius_x + 1.0
+		var max_x: float = WALL_RIGHT - m.radius_x - 1.0
+		var floor_limit: float = FLOOR_Y - m.radius_y
 
 		if m.sim_pos.x < min_x:
 			m.sim_pos.x = min_x
@@ -507,21 +510,31 @@ func _physics_process(delta: float) -> void:
 			var ma: Monster = monsters[i]
 			if not is_instance_valid(ma) or ma.is_merging:
 				continue
-			var r_a: float = ma.radius
 
 			for j in range(i + 1, count):
 				var mb: Monster = monsters[j]
 				if not is_instance_valid(mb) or mb.is_merging:
 					continue
-				var r_b: float = mb.radius
 
 				var delta_pos := mb.sim_pos - ma.sim_pos
 				var dist := delta_pos.length()
-				var min_dist := r_a + r_b + 1.0
+
+				# Directional radius along collision vector delta_pos
+				var normal: Vector2 = delta_pos / dist if dist > 0.001 else Vector2(0.0, -1.0)
+				var nx2 := normal.x * normal.x
+				var ny2 := normal.y * normal.y
+
+				var denom_a := (nx2 / (ma.radius_x * ma.radius_x)) + (ny2 / (ma.radius_y * ma.radius_y))
+				var dir_r_a: float = 1.0 / sqrt(denom_a) if denom_a > 0.0001 else ma.radius
+
+				var denom_b := (nx2 / (mb.radius_x * mb.radius_x)) + (ny2 / (mb.radius_y * mb.radius_y))
+				var dir_r_b: float = 1.0 / sqrt(denom_b) if denom_b > 0.0001 else mb.radius
+
+				var min_dist: float = dir_r_a + dir_r_b + 0.5
 
 				# Same tier monsters: Trigger merge on touch
 				if ma.tier == mb.tier:
-					if dist <= r_a + r_b + 0.8:
+					if dist <= min_dist + 0.5:
 						_on_monster_merge_requested(ma, mb)
 						break
 					continue
@@ -535,8 +548,15 @@ func _physics_process(delta: float) -> void:
 						var dir_sign := 1.0 if room_right >= room_left else -1.0
 						delta_pos.x = 6.0 * dir_sign
 						dist = delta_pos.length()
+						normal = delta_pos / dist
+						nx2 = normal.x * normal.x
+						ny2 = normal.y * normal.y
+						denom_a = (nx2 / (ma.radius_x * ma.radius_x)) + (ny2 / (ma.radius_y * ma.radius_y))
+						dir_r_a = 1.0 / sqrt(denom_a) if denom_a > 0.0001 else ma.radius
+						denom_b = (nx2 / (mb.radius_x * mb.radius_x)) + (ny2 / (mb.radius_y * mb.radius_y))
+						dir_r_b = 1.0 / sqrt(denom_b) if denom_b > 0.0001 else mb.radius
+						min_dist = dir_r_a + dir_r_b + 0.5
 
-					var normal: Vector2 = delta_pos / dist if dist > 0.001 else Vector2(1.0, 0.0)
 					var overlap: float = min_dist - dist
 
 					var mass_a: float = maxf(ma.mass, 0.1)
@@ -545,18 +565,18 @@ func _physics_process(delta: float) -> void:
 					var ratio_a: float = mass_b / total_mass
 					var ratio_b: float = mass_a / total_mass
 
-					var a_on_floor := (ma.sim_pos.y >= FLOOR_Y - r_a - 1.5)
-					var b_on_floor := (mb.sim_pos.y >= FLOOR_Y - r_b - 1.5)
+					var a_on_floor := (ma.sim_pos.y >= FLOOR_Y - ma.radius_y - 1.5)
+					var b_on_floor := (mb.sim_pos.y >= FLOOR_Y - mb.radius_y - 1.5)
 
-					# Displace positions so circles never overlap
+					# Displace positions so shapes never overlap
 					ma.sim_pos -= normal * (overlap * ratio_a)
 					mb.sim_pos += normal * (overlap * ratio_b)
 
 					# Clamp inside container walls and floor
-					ma.sim_pos.x = clampf(ma.sim_pos.x, WALL_LEFT + r_a + 1.0, WALL_RIGHT - r_a - 1.0)
-					ma.sim_pos.y = minf(ma.sim_pos.y, FLOOR_Y - r_a)
-					mb.sim_pos.x = clampf(mb.sim_pos.x, WALL_LEFT + r_b + 1.0, WALL_RIGHT - r_b - 1.0)
-					mb.sim_pos.y = minf(mb.sim_pos.y, FLOOR_Y - r_b)
+					ma.sim_pos.x = clampf(ma.sim_pos.x, WALL_LEFT + ma.radius_x + 1.0, WALL_RIGHT - ma.radius_x - 1.0)
+					ma.sim_pos.y = minf(ma.sim_pos.y, FLOOR_Y - ma.radius_y)
+					mb.sim_pos.x = clampf(mb.sim_pos.x, WALL_LEFT + mb.radius_x + 1.0, WALL_RIGHT - mb.radius_x - 1.0)
+					mb.sim_pos.y = minf(mb.sim_pos.y, FLOOR_Y - mb.radius_y)
 
 					# If wall or floor clamping left any residual overlap, push the freer/upper monster out
 					var rem_delta := mb.sim_pos - ma.sim_pos
@@ -566,12 +586,12 @@ func _physics_process(delta: float) -> void:
 						var rem_n := rem_delta / rem_dist
 						if ma.sim_pos.y >= mb.sim_pos.y:
 							mb.sim_pos += rem_n * rem_overlap
-							mb.sim_pos.x = clampf(mb.sim_pos.x, WALL_LEFT + r_b + 1.0, WALL_RIGHT - r_b - 1.0)
-							mb.sim_pos.y = minf(mb.sim_pos.y, FLOOR_Y - r_b)
+							mb.sim_pos.x = clampf(mb.sim_pos.x, WALL_LEFT + mb.radius_x + 1.0, WALL_RIGHT - mb.radius_x - 1.0)
+							mb.sim_pos.y = minf(mb.sim_pos.y, FLOOR_Y - mb.radius_y)
 						else:
 							ma.sim_pos -= rem_n * rem_overlap
-							ma.sim_pos.x = clampf(ma.sim_pos.x, WALL_LEFT + r_a + 1.0, WALL_RIGHT - r_a - 1.0)
-							ma.sim_pos.y = minf(ma.sim_pos.y, FLOOR_Y - r_a)
+							ma.sim_pos.x = clampf(ma.sim_pos.x, WALL_LEFT + ma.radius_x + 1.0, WALL_RIGHT - ma.radius_x - 1.0)
+							ma.sim_pos.y = minf(ma.sim_pos.y, FLOOR_Y - ma.radius_y)
 
 					if pass_idx == 0:
 						var rel_vel := mb.sim_vel - ma.sim_vel
@@ -591,12 +611,12 @@ func _physics_process(delta: float) -> void:
 		if not is_instance_valid(m) or m.is_merging:
 			continue
 		var move_delta: Vector2 = m.sim_pos - prev_positions[i]
-		var on_floor := (m.sim_pos.y >= FLOOR_Y - m.radius - 1.0)
+		var on_floor := (m.sim_pos.y >= FLOOR_Y - m.radius_y - 1.0)
 
 		# Rotate only when actively falling downward AND rolling left/right off another monster
 		if m.has_landed and not on_floor:
 			if move_delta.y > 0.35 and absf(move_delta.x) > 0.50:
-				m.sim_rot += clampf((move_delta.x / m.radius) * 0.45, -0.05, 0.05)
+				m.sim_rot += clampf((move_delta.x / m.radius_x) * 0.45, -0.05, 0.05)
 
 		m.global_position = m.sim_pos
 		m.rotation = m.sim_rot
@@ -620,7 +640,7 @@ func _physics_process(delta: float) -> void:
 		if not is_instance_valid(m) or m.is_merging:
 			continue
 		if m.has_landed and m.life_time > 0.6:
-			var top_edge: float = m.sim_pos.y - m.radius * 0.70
+			var top_edge: float = m.sim_pos.y - m.radius_y * 0.70
 			if top_edge < DANGER_Y:
 				m.danger_time += delta
 				var ratio := clampf(m.danger_time / DANGER_LIMIT_TIME, 0.0, 1.0)
@@ -758,17 +778,19 @@ func _draw_top_monster() -> void:
 
 	# Vertical dotted aim line down to the floor
 	if can_drop:
-		var step_y: float = DROP_Y + r + 10.0
+		var mid: int = MonsterData.get_monster_id(current_tier, current_pack_idx)
+		var base_r: float = MonsterData.TIER_RADII[current_tier]
+		var radii: Vector2 = MonsterData.get_monster_radii(mid, base_r)
+
+		var step_y: float = DROP_Y + radii.y + 10.0
 		while step_y < FLOOR_Y - 12.0:
 			draw_circle(Vector2(dx, step_y), 3.0, Color(col.r, col.g, col.b, 0.45 if is_dragging else 0.25))
 			step_y += 22.0
 
-		# Monster ready to drop at top position
-		draw_circle(Vector2(dx, DROP_Y), r * 0.98, Color(col.r, col.g, col.b, 0.18))
-		var mid: int = MonsterData.get_monster_id(current_tier, current_pack_idx)
+		# Monster ready to drop at top position (no visible collision circle)
 		var tex: Texture2D = MonsterData.get_texture(mid)
 		if tex != null:
-			var tf: Dictionary = MonsterData.get_sprite_transform_for_radius(mid, r)
+			var tf: Dictionary = MonsterData.get_sprite_transform(mid, radii.x, radii.y)
 			var sc: Vector2 = tf["scale"]
 			var off: Vector2 = tf["offset"]
 			draw_set_transform(Vector2(dx, DROP_Y) + off, 0.0, sc)
