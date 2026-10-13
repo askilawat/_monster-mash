@@ -694,16 +694,21 @@ func _draw() -> void:
 
 	# 4. Top HUD: BEST Score (Left), Current Score (Center), NEXT Monster (Right)
 	if font_reg != null:
+		var top_bar_pad_x: float = 24.0
+		var best_card_x: float = WALL_LEFT + top_bar_pad_x
+		var best_card_w: float = 120.0
+		var best_card_h: float = 68.0
+
 		# Best Score Card (Top Left)
 		var sb_best := StyleBoxFlat.new()
 		sb_best.bg_color = Color("#22143b")
 		sb_best.border_color = Color("#5e35b1")
 		sb_best.set_border_width_all(2)
 		sb_best.set_corner_radius_all(14)
-		draw_style_box(sb_best, Rect2(WALL_LEFT, 26, 120, 68))
-		draw_string(font_reg, Vector2(WALL_LEFT, 48), "BEST", HORIZONTAL_ALIGNMENT_CENTER, 120, 14, Color("#b39ddb"))
-		draw_string_outline(font_reg, Vector2(WALL_LEFT, 80), str(best_score), HORIZONTAL_ALIGNMENT_CENTER, 120, 24, 6, Color("#0d051a"))
-		draw_string(font_reg, Vector2(WALL_LEFT, 80), str(best_score), HORIZONTAL_ALIGNMENT_CENTER, 120, 24, Color("#4dd0e1"))
+		draw_style_box(sb_best, Rect2(best_card_x, 26, best_card_w, best_card_h))
+		draw_string(font_reg, Vector2(best_card_x, 48), "BEST", HORIZONTAL_ALIGNMENT_CENTER, best_card_w, 14, Color("#b39ddb"))
+		draw_string_outline(font_reg, Vector2(best_card_x, 80), str(best_score), HORIZONTAL_ALIGNMENT_CENTER, best_card_w, 24, 6, Color("#0d051a"))
+		draw_string(font_reg, Vector2(best_card_x, 80), str(best_score), HORIZONTAL_ALIGNMENT_CENTER, best_card_w, 24, Color("#4dd0e1"))
 
 		# Current Score (Center)
 		var score_str := str(int(round(display_score)))
@@ -713,7 +718,7 @@ func _draw() -> void:
 		# NEXT Monster Preview Card (Top Right)
 		var next_card_w: float = 104.0
 		var next_card_h: float = 100.0
-		var next_card_x: float = WALL_RIGHT - next_card_w
+		var next_card_x: float = WALL_RIGHT - next_card_w - top_bar_pad_x
 		var sb_next := StyleBoxFlat.new()
 		sb_next.bg_color = Color("#22143b")
 		sb_next.border_color = Color("#8e65f0")
