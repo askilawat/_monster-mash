@@ -100,8 +100,8 @@ func _build_floor_and_walls() -> void:
 	add_child(_walls_body)
 
 	var thickness: float = 100.0
-	var wall_top: float = 0.0
-	var wall_h: float = VIEW_H + thickness
+	var wall_top: float = -100.0
+	var wall_h: float = maxf(get_viewport_rect().size.y, VIEW_H) + thickness * 2.0
 
 	# Left Screen Boundary Wall
 	var left_col := CollisionShape2D.new()
@@ -660,6 +660,7 @@ func _load_save_data() -> void:
 	if cfg.load(SAVE_PATH) == OK:
 		best_score = int(cfg.get_value("stats", "best_score", 0))
 		current_pack_idx = clampi(int(cfg.get_value("stats", "pack_idx", 0)), 0, MonsterData.PACKS.size() - 1)
+		_sfx.muted = bool(cfg.get_value("settings", "muted", false))
 
 func _save_best_score() -> void:
 	var cfg := ConfigFile.new()
@@ -667,24 +668,28 @@ func _save_best_score() -> void:
 		cfg = ConfigFile.new()
 	cfg.set_value("stats", "best_score", best_score)
 	cfg.set_value("stats", "pack_idx", current_pack_idx)
+	cfg.set_value("settings", "muted", _sfx.muted)
 	cfg.save(SAVE_PATH)
 
 func _draw() -> void:
 	var font_reg: Font = MonsterData.get_font(false)
+	var screen_size := get_viewport_rect().size
+	var screen_w := maxf(screen_size.x, VIEW_W)
+	var screen_h := maxf(screen_size.y, VIEW_H)
 
 	# 1. Clean Background
-	draw_rect(Rect2(-40, -40, VIEW_W + 80, VIEW_H + 80), Color("#1a1030"))
+	draw_rect(Rect2(-100, -100, screen_w + 200, screen_h + 200), Color("#1a1030"))
 
 	# Side Boundary Borders (Left & Right walls)
 	draw_rect(Rect2(0, 0, WALL_LEFT, FLOOR_Y), Color("#2d1b4e"))
 	draw_line(Vector2(WALL_LEFT, 0), Vector2(WALL_LEFT, FLOOR_Y), Color("#8e65f0"), 4.0)
-	draw_rect(Rect2(WALL_RIGHT, 0, VIEW_W - WALL_RIGHT, FLOOR_Y), Color("#2d1b4e"))
+	draw_rect(Rect2(WALL_RIGHT, 0, screen_w - WALL_RIGHT, FLOOR_Y), Color("#2d1b4e"))
 	draw_line(Vector2(WALL_RIGHT, 0), Vector2(WALL_RIGHT, FLOOR_Y), Color("#8e65f0"), 4.0)
 
 	# 2. Floor at the Bottom where monsters land
-	draw_rect(Rect2(0, FLOOR_Y, VIEW_W, VIEW_H - FLOOR_Y + 40), Color("#2d1b4e"))
-	draw_rect(Rect2(0, FLOOR_Y, VIEW_W, 18), Color("#8e65f0"))
-	draw_line(Vector2(0, FLOOR_Y), Vector2(VIEW_W, FLOOR_Y), Color("#d1c4e9"), 4.0)
+	draw_rect(Rect2(0, FLOOR_Y, screen_w, screen_h - FLOOR_Y + 100), Color("#2d1b4e"))
+	draw_rect(Rect2(0, FLOOR_Y, screen_w, 18), Color("#8e65f0"))
+	draw_line(Vector2(0, FLOOR_Y), Vector2(screen_w, FLOOR_Y), Color("#d1c4e9"), 4.0)
 
 
 	# 3. Danger Line (with warning flash when monsters stack high)
@@ -702,45 +707,47 @@ func _draw() -> void:
 
 	# 4. Top HUD: BEST Score (Left), Current Score (Center), NEXT Monster (Right)
 	if font_reg != null:
-		var top_bar_pad_x: float = 24.0
-		var best_card_x: float = WALL_LEFT + top_bar_pad_x
-		var best_card_w: float = 120.0
-		var best_card_h: float = 68.0
+		var card_w: float = 116.0
+		var card_h: float = 86.0
+		var card_y: float = 24.0
+		var pad_x: float = 18.0
+
+		var best_card_x: float = WALL_LEFT + pad_x
+		var next_card_x: float = WALL_RIGHT - card_w - pad_x
 
 		# Best Score Card (Top Left)
 		var sb_best := StyleBoxFlat.new()
 		sb_best.bg_color = Color("#22143b")
 		sb_best.border_color = Color("#5e35b1")
 		sb_best.set_border_width_all(2)
-		sb_best.set_corner_radius_all(14)
-		draw_style_box(sb_best, Rect2(best_card_x, 26, best_card_w, best_card_h))
-		draw_string(font_reg, Vector2(best_card_x, 48), "BEST", HORIZONTAL_ALIGNMENT_CENTER, best_card_w, 14, Color("#b39ddb"))
-		draw_string_outline(font_reg, Vector2(best_card_x, 80), str(best_score), HORIZONTAL_ALIGNMENT_CENTER, best_card_w, 24, 6, Color("#0d051a"))
-		draw_string(font_reg, Vector2(best_card_x, 80), str(best_score), HORIZONTAL_ALIGNMENT_CENTER, best_card_w, 24, Color("#4dd0e1"))
+		sb_best.set_corner_radius_all(16)
+		draw_style_box(sb_best, Rect2(best_card_x, card_y, card_w, card_h))
+		draw_string(font_reg, Vector2(best_card_x, card_y + 24.0), "BEST", HORIZONTAL_ALIGNMENT_CENTER, card_w, 14, Color("#b39ddb"))
+		draw_string_outline(font_reg, Vector2(best_card_x, card_y + 64.0), str(best_score), HORIZONTAL_ALIGNMENT_CENTER, card_w, 24, 6, Color("#0d051a"))
+		draw_string(font_reg, Vector2(best_card_x, card_y + 64.0), str(best_score), HORIZONTAL_ALIGNMENT_CENTER, card_w, 24, Color("#4dd0e1"))
 
 		# Current Score (Center)
 		var score_str := str(int(round(display_score)))
-		draw_string_outline(font_reg, Vector2(0, 94), score_str, HORIZONTAL_ALIGNMENT_CENTER, VIEW_W, 60, 14, Color("#0d051a"))
-		draw_string(font_reg, Vector2(0, 94), score_str, HORIZONTAL_ALIGNMENT_CENTER, VIEW_W, 60, Color("#ffdf5d"))
+		draw_string(font_reg, Vector2(0, card_y + 24.0), "SCORE", HORIZONTAL_ALIGNMENT_CENTER, screen_w, 13, Color("#9575cd"))
+		draw_string_outline(font_reg, Vector2(0, card_y + 70.0), score_str, HORIZONTAL_ALIGNMENT_CENTER, screen_w, 52, 14, Color("#0d051a"))
+		draw_string(font_reg, Vector2(0, card_y + 70.0), score_str, HORIZONTAL_ALIGNMENT_CENTER, screen_w, 52, Color("#ffdf5d"))
 
 		# NEXT Monster Preview Card (Top Right)
-		var next_card_w: float = 104.0
-		var next_card_h: float = 100.0
-		var next_card_x: float = WALL_RIGHT - next_card_w - top_bar_pad_x
 		var sb_next := StyleBoxFlat.new()
 		sb_next.bg_color = Color("#22143b")
 		sb_next.border_color = Color("#8e65f0")
 		sb_next.set_border_width_all(2)
-		sb_next.set_corner_radius_all(14)
-		draw_style_box(sb_next, Rect2(next_card_x, 26, next_card_w, next_card_h))
-		draw_string(font_reg, Vector2(next_card_x, 48), "NEXT", HORIZONTAL_ALIGNMENT_CENTER, next_card_w, 14, Color("#ffd54f"))
+		sb_next.set_corner_radius_all(16)
+		draw_style_box(sb_next, Rect2(next_card_x, card_y, card_w, card_h))
+		draw_string(font_reg, Vector2(next_card_x, card_y + 24.0), "NEXT", HORIZONTAL_ALIGNMENT_CENTER, card_w, 14, Color("#ffd54f"))
 
-		# Draw Next Monster Icon inside Card
+		# Draw Next Monster Icon inside Card (perfectly centered horizontally & vertically in preview slot)
 		var next_mid: int = MonsterData.get_monster_id(next_tier, current_pack_idx)
 		var next_tex: Texture2D = MonsterData.get_texture(next_mid)
 		if next_tex != null:
-			var center_next := Vector2(next_card_x + next_card_w * 0.5, 76.0)
-			var preview_r: float = 24.0
+			var center_next := Vector2(next_card_x + card_w * 0.5, card_y + 54.0)
+			var preview_r: float = 23.0
+			draw_circle(center_next, preview_r + 2.0, Color(0.12, 0.07, 0.22, 0.65))
 			var tf_next: Dictionary = MonsterData.get_sprite_transform_for_radius(next_mid, preview_r)
 			var sc_next: Vector2 = tf_next["scale"]
 			var off_next: Vector2 = tf_next["offset"]

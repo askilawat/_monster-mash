@@ -9,13 +9,8 @@ var _best_score: int = 0
 var _current_pack_idx: int = 0
 var _starting: bool = false
 var _sfx: SoundFX
-var _showcase_monsters: Array[Dictionary] = []
-
-# Interactive UI bounds
-var _btn_start_rect := Rect2(140.0, 862.0, 440.0, 106.0)
-var _btn_pack_prev_rect := Rect2(130.0, 698.0, 64.0, 58.0)
-var _btn_pack_next_rect := Rect2(526.0, 698.0, 64.0, 58.0)
-var _btn_pack_body_rect := Rect2(198.0, 698.0, 324.0, 58.0)
+var _mascots: Array[Dictionary] = []
+var _particles: Array[Dictionary] = []
 
 func _ready() -> void:
 	_sfx = SoundFX.new()
@@ -26,42 +21,104 @@ func _ready() -> void:
 	if cfg.load(SAVE_PATH) == OK:
 		_best_score = int(cfg.get_value("stats", "best_score", 0))
 		_current_pack_idx = clampi(int(cfg.get_value("stats", "pack_idx", 0)), 0, MonsterData.PACKS.size() - 1)
+		_sfx.muted = bool(cfg.get_value("settings", "muted", false))
 
-	_refresh_showcase_monsters()
+	_refresh_mascots()
+
+	# Ambient floating cosmic dust particles
+	for i in range(16):
+		_particles.append({
+			"x": randf() * VIEW_W,
+			"y": randf() * VIEW_H,
+			"speed": randf_range(16.0, 42.0),
+			"radius": randf_range(2.0, 4.5),
+			"alpha": randf_range(0.12, 0.35),
+			"phase": randf() * TAU
+		})
+
 	print("[START SCREEN] Ready. High score loaded: %d | Pack: %d (%s)" % [
 		_best_score, _current_pack_idx, MonsterData.PACKS[_current_pack_idx]["name"]
 	])
 
-func _refresh_showcase_monsters() -> void:
-	_showcase_monsters.clear()
+func _refresh_mascots() -> void:
+	_mascots.clear()
 	var pack_info: Dictionary = MonsterData.PACKS[_current_pack_idx]
 	var ids: Array = pack_info["ids"]
 
-	# 5 balanced showcase monsters with symmetrical positioning
-	# Center Boss (Tier 10)
-	_showcase_monsters.append({"id": ids[10], "pos": Vector2(360.0, 510.0), "radius": 84.0, "phase": 0.0})
-	# Upper-left (Tier 0)
-	_showcase_monsters.append({"id": ids[0], "pos": Vector2(160.0, 440.0), "radius": 46.0, "phase": 1.5})
-	# Upper-right (Tier 1)
-	_showcase_monsters.append({"id": ids[1], "pos": Vector2(560.0, 440.0), "radius": 50.0, "phase": 3.0})
-	# Lower-left (Tier 3)
-	_showcase_monsters.append({"id": ids[3], "pos": Vector2(205.0, 595.0), "radius": 48.0, "phase": 4.5})
-	# Lower-right (Tier 4)
-	_showcase_monsters.append({"id": ids[4], "pos": Vector2(515.0, 595.0), "radius": 52.0, "phase": 2.2})
+	# 3 Expressive Showcase Characters:
+	# 1. Center Boss (Tier 10)
+	_mascots.append({
+		"id": ids[10],
+		"tier": 10,
+		"rel_pos": Vector2(0.0, 20.0),
+		"radius": 96.0,
+		"phase": 0.0,
+		"squash": Vector2.ONE,
+		"last_draw_pos": Vector2.ZERO
+	})
+	# 2. Left Buddy (Tier 0 starter)
+	_mascots.append({
+		"id": ids[0],
+		"tier": 0,
+		"rel_pos": Vector2(-195.0, -20.0),
+		"radius": 52.0,
+		"phase": 1.6,
+		"squash": Vector2.ONE,
+		"last_draw_pos": Vector2.ZERO
+	})
+	# 3. Right Buddy (Tier 3 mid-tier)
+	_mascots.append({
+		"id": ids[3],
+		"tier": 3,
+		"rel_pos": Vector2(195.0, -15.0),
+		"radius": 58.0,
+		"phase": 3.2,
+		"squash": Vector2.ONE,
+		"last_draw_pos": Vector2.ZERO
+	})
 
 func _select_pack(new_idx: int) -> void:
 	_current_pack_idx = clampi(new_idx, 0, MonsterData.PACKS.size() - 1)
-	_refresh_showcase_monsters()
+	_refresh_mascots()
 	var cfg := ConfigFile.new()
 	if cfg.load(SAVE_PATH) != OK:
 		cfg = ConfigFile.new()
 	cfg.set_value("stats", "pack_idx", _current_pack_idx)
 	cfg.save(SAVE_PATH)
 	_sfx.play_click()
+	for m in _mascots:
+		m["squash"] = Vector2(0.82, 1.25)
+	queue_redraw()
+
+func _toggle_mute() -> void:
+	_sfx.muted = !_sfx.muted
+	var cfg := ConfigFile.new()
+	if cfg.load(SAVE_PATH) != OK:
+		cfg = ConfigFile.new()
+	cfg.set_value("settings", "muted", _sfx.muted)
+	cfg.save(SAVE_PATH)
+	if not _sfx.muted:
+		_sfx.play_click()
 	queue_redraw()
 
 func _process(delta: float) -> void:
 	_time += delta
+
+	# Lerp mascot squashes back to neutral
+	for m in _mascots:
+		m["squash"] = m["squash"].lerp(Vector2.ONE, minf(delta * 12.0, 1.0))
+
+	# Ambient particles drift
+	var v_size := get_viewport_rect().size
+	var cur_w := maxf(v_size.x, VIEW_W)
+	var cur_h := maxf(v_size.y, VIEW_H)
+	for p in _particles:
+		p["y"] -= p["speed"] * delta
+		p["x"] += sin(_time * 1.5 + p["phase"]) * 12.0 * delta
+		if p["y"] < -20.0:
+			p["y"] = cur_h + 20.0
+			p["x"] = randf() * cur_w
+
 	queue_redraw()
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -82,18 +139,46 @@ func _unhandled_input(event: InputEvent) -> void:
 			click_pos = get_canvas_transform().affine_inverse() * st.position
 			is_click = true
 
-	if is_click:
-		if _btn_start_rect.grow(16.0).has_point(click_pos):
-			_start_game()
-		elif _btn_pack_prev_rect.grow(8.0).has_point(click_pos):
-			var prev_idx := (_current_pack_idx - 1 + MonsterData.PACKS.size()) % MonsterData.PACKS.size()
-			_select_pack(prev_idx)
-		elif _btn_pack_next_rect.grow(8.0).has_point(click_pos):
-			var next_idx := (_current_pack_idx + 1) % MonsterData.PACKS.size()
-			_select_pack(next_idx)
-		elif _btn_pack_body_rect.has_point(click_pos):
-			var cycle_idx := (_current_pack_idx + 1) % MonsterData.PACKS.size()
-			_select_pack(cycle_idx)
+	if not is_click:
+		return
+
+	var v_size := get_viewport_rect().size
+	var screen_w := maxf(v_size.x, VIEW_W)
+	var screen_h := maxf(v_size.y, VIEW_H)
+	var cx := screen_w * 0.5
+
+	# 1. Audio toggle button (top right)
+	var audio_pos := Vector2(screen_w - 60.0, 56.0)
+	if (click_pos - audio_pos).length() < 34.0:
+		_toggle_mute()
+		return
+
+	# 2. Main PLAY button (center bottom)
+	var play_y := screen_h * 0.73
+	var btn_rect := Rect2(cx - 200.0, play_y - 52.0, 400.0, 104.0)
+	if btn_rect.grow(16.0).has_point(click_pos):
+		_start_game()
+		return
+
+	# 3. Squad Tokens (bottom)
+	var squad_y := screen_h * 0.87
+	var spacing := 96.0
+	for i in range(MonsterData.PACKS.size()):
+		var tok_pos := Vector2(cx + float(i - 1) * spacing, squad_y)
+		if (click_pos - tok_pos).length() < 42.0:
+			if i != _current_pack_idx:
+				_select_pack(i)
+			return
+
+	# 4. Interactive Mascot touch (squish & squeak on tap!)
+	for m in _mascots:
+		var draw_pos: Vector2 = m.get("last_draw_pos", Vector2.ZERO)
+		var r: float = m.get("radius", 60.0)
+		if (click_pos - draw_pos).length() < r * 1.3:
+			m["squash"] = Vector2(1.38, 0.68)
+			_sfx.play_drop()
+			queue_redraw()
+			return
 
 func _start_game() -> void:
 	if _starting:
@@ -116,173 +201,267 @@ func _format_number(val: int) -> String:
 
 func _draw() -> void:
 	var font_reg: Font = MonsterData.get_font(false)
-	var font_ita: Font = MonsterData.get_font(true)
 
-	# 1. Background Sky & Atmosphere
-	draw_rect(Rect2(-100, -100, VIEW_W + 200, VIEW_H + 200), Color("#1a1030"))
+	var v_size := get_viewport_rect().size
+	var screen_w := maxf(v_size.x, VIEW_W)
+	var screen_h := maxf(v_size.y, VIEW_H)
+	var cx := screen_w * 0.5
 
-	# Stage ambient glow rings
-	var stage_center := Vector2(VIEW_W * 0.5, 510.0)
-	draw_circle(stage_center, 270.0, Color(0.36, 0.20, 0.68, 0.16))
-	draw_circle(stage_center, 185.0, Color(0.48, 0.30, 0.85, 0.20))
-	draw_circle(stage_center, 110.0, Color(0.62, 0.42, 0.95, 0.14))
+	# 1. Full Screen Deep Cosmic Background
+	draw_rect(Rect2(-100, -100, screen_w + 200, screen_h + 200), Color("#110826"))
 
-	# 2. Header & Title Section (Y: 130 - 330)
-	var float_offset := sin(_time * 2.2) * 5.0
+	# Ambient floating magic dust
+	for p in _particles:
+		var pulse: float = p["alpha"] * (0.7 + 0.3 * sin(_time * 2.5 + p["phase"]))
+		draw_circle(Vector2(p["x"], p["y"]), p["radius"], Color(0.72, 0.55, 1.0, pulse))
 
-	if font_reg != null:
-		var y1: float = 175.0 + float_offset
-		var y2: float = 255.0 + float_offset * 0.8
-		draw_string_outline(font_reg, Vector2(0, y1), "MONSTAR", HORIZONTAL_ALIGNMENT_CENTER, VIEW_W, 62, 16, Color("#0d051a"))
-		draw_string(font_reg, Vector2(0, y1), "MONSTAR", HORIZONTAL_ALIGNMENT_CENTER, VIEW_W, 62, Color("#ffd54f"))
+	# Stage ambient lighting
+	var stage_y := screen_h * 0.44
+	var stage_center := Vector2(cx, stage_y)
+	draw_circle(stage_center, 280.0, Color(0.35, 0.18, 0.65, 0.18))
+	draw_circle(stage_center, 190.0, Color(0.48, 0.28, 0.85, 0.22))
+	draw_circle(stage_center, 115.0, Color(0.62, 0.38, 0.95, 0.16))
 
-		draw_string_outline(font_reg, Vector2(0, y2), "MASH", HORIZONTAL_ALIGNMENT_CENTER, VIEW_W, 72, 18, Color("#0d051a"))
-		draw_string(font_reg, Vector2(0, y2), "MASH", HORIZONTAL_ALIGNMENT_CENTER, VIEW_W, 72, Color("#ff6e40"))
+	# 2. Bottom World Terrain (Hugs physical device chin)
+	var ground_y := screen_h - 75.0
+	draw_rect(Rect2(-50, ground_y, screen_w + 100, screen_h - ground_y + 100), Color("#261444"))
+	draw_line(Vector2(-50, ground_y), Vector2(screen_w + 50, ground_y), Color("#7c4dff"), 5.0)
+	draw_line(Vector2(-50, ground_y + 3), Vector2(screen_w + 50, ground_y + 3), Color("#b388ff"), 2.0)
 
-	# Subtitle Capsule Pill
-	var subtitle_rect := Rect2(200.0, 292.0, 320.0, 34.0)
-	var sb_sub := StyleBoxFlat.new()
-	sb_sub.bg_color = Color(0.24, 0.14, 0.44, 0.50)
-	sb_sub.border_color = Color(0.58, 0.42, 0.88, 0.35)
-	sb_sub.set_border_width_all(2)
-	sb_sub.set_corner_radius_all(17)
-	draw_style_box(sb_sub, subtitle_rect)
+	# 3. Top Bar (Trophy on Left, Audio on Right)
+	_draw_trophy_badge(Vector2(50.0, 56.0), _best_score, font_reg)
+	_draw_audio_button(Vector2(screen_w - 60.0, 56.0), _sfx.muted)
 
-	if font_ita != null:
-		draw_string_outline(font_ita, Vector2(subtitle_rect.position.x, subtitle_rect.position.y + 24.0), "DROP & MERGE PUZZLE", HORIZONTAL_ALIGNMENT_CENTER, subtitle_rect.size.x, 16, 4, Color("#0d051a"))
-		draw_string(font_ita, Vector2(subtitle_rect.position.x, subtitle_rect.position.y + 24.0), "DROP & MERGE PUZZLE", HORIZONTAL_ALIGNMENT_CENTER, subtitle_rect.size.x, 16, Color("#d1c4e9"))
+	# 4. Big Cartoon Title Logo
+	var title_y := screen_h * 0.17
+	_draw_title(cx, title_y, font_reg)
 
-	# 3. Showcase Monsters (Y: 360 - 660)
-	for item in _showcase_monsters:
-		var mid: int = item["id"]
-		var base_pos: Vector2 = item["pos"]
-		var r: float = item["radius"]
-		var ph: float = item["phase"]
-		var bob_y: float = sin(_time * 2.8 + ph) * 8.0
-		var rot: float = sin(_time * 1.8 + ph) * 0.05
-		var draw_pos := base_pos + Vector2(0, bob_y)
+	# 5. Mascot Showcase (Interactive & Lively)
+	for m in _mascots:
+		var mid: int = m["id"]
+		var rel: Vector2 = m["rel_pos"]
+		var r: float = m["radius"]
+		var ph: float = m["phase"]
+		var sq: Vector2 = m["squash"]
+
+		var bob_y := sin(_time * 2.6 + ph) * 8.0
+		var breath_x := 1.0 + 0.025 * sin(_time * 2.0 + ph)
+		var breath_y := 1.0 - 0.025 * sin(_time * 2.0 + ph)
+		var draw_pos := stage_center + rel + Vector2(0, bob_y)
+		m["last_draw_pos"] = draw_pos
 
 		# Shadow underneath
-		draw_circle(draw_pos + Vector2(0, r * 0.88), r * 0.58, Color(0.04, 0.02, 0.08, 0.35))
+		draw_circle(draw_pos + Vector2(0, r * 0.90), r * 0.62, Color(0.04, 0.02, 0.08, 0.38))
 		# Soft glow halo
-		draw_circle(draw_pos, r * 1.06, Color(1.0, 1.0, 1.0, 0.08))
+		draw_circle(draw_pos, r * 1.08, Color(1.0, 1.0, 1.0, 0.08))
 
 		var tex: Texture2D = MonsterData.get_texture(mid)
 		if tex != null:
-			var tf: Dictionary = MonsterData.get_sprite_transform_for_radius(mid, r)
-			var sc: Vector2 = tf["scale"]
+			var tf := MonsterData.get_sprite_transform_for_radius(mid, r)
+			var base_sc: Vector2 = tf["scale"]
 			var off: Vector2 = tf["offset"]
-			draw_set_transform(draw_pos + off, rot, sc)
+			var final_sc := base_sc * sq * Vector2(breath_x, breath_y)
+			var rot := sin(_time * 1.8 + ph) * 0.04
+			draw_set_transform(draw_pos + off, rot, final_sc)
 			draw_texture(tex, -tex.get_size() * 0.5)
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-	# 4. Pack Selector Pill (Y: 698 - 756)
-	var pack_info: Dictionary = MonsterData.PACKS[_current_pack_idx]
-	var pack_col: Color = pack_info["colors"][0]
+	# 6. Juicy PLAY Button
+	var play_y := screen_h * 0.73
+	var btn_rect := Rect2(cx - 200.0, play_y - 52.0, 400.0, 104.0)
+	_draw_play_button(btn_rect, font_reg)
 
-	var sb_pack := StyleBoxFlat.new()
-	sb_pack.bg_color = Color("#22133e")
-	sb_pack.border_color = pack_col.lerp(Color.WHITE, 0.25)
-	sb_pack.set_border_width_all(2)
-	sb_pack.set_corner_radius_all(29)
-	var pack_full_rect := Rect2(130.0, 698.0, 460.0, 58.0)
-	draw_style_box(sb_pack, pack_full_rect)
+	# 7. Visual Squad Selection Carousel
+	var squad_y := screen_h * 0.87
+	_draw_squad_tokens(squad_y, screen_w)
 
-	# Left / Right Arrow buttons
-	if font_reg != null:
-		draw_string_outline(font_reg, Vector2(142.0, 737.0), "◀", HORIZONTAL_ALIGNMENT_CENTER, 38.0, 24, 4, Color("#0d051a"))
-		draw_string(font_reg, Vector2(142.0, 737.0), "◀", HORIZONTAL_ALIGNMENT_CENTER, 38.0, 24, pack_col)
+func _draw_title(cx: float, base_y: float, font: Font) -> void:
+	if font == null:
+		return
+	var bob := sin(_time * 2.2) * 6.0
+	var y1 := base_y + bob
+	var y2 := base_y + 72.0 + bob * 0.8
 
-		draw_string_outline(font_reg, Vector2(540.0, 737.0), "▶", HORIZONTAL_ALIGNMENT_CENTER, 38.0, 24, 4, Color("#0d051a"))
-		draw_string(font_reg, Vector2(540.0, 737.0), "▶", HORIZONTAL_ALIGNMENT_CENTER, 38.0, 24, pack_col)
+	# MONSTAR 3D layered cartoon shadow
+	for off_step in [10.0, 7.0, 4.0]:
+		draw_string(font, Vector2(0, y1 + off_step), "MONSTAR", HORIZONTAL_ALIGNMENT_CENTER, cx * 2.0, 66, Color("#0a0414"))
+	draw_string_outline(font, Vector2(0, y1), "MONSTAR", HORIZONTAL_ALIGNMENT_CENTER, cx * 2.0, 66, 16, Color("#1a0833"))
+	draw_string(font, Vector2(0, y1), "MONSTAR", HORIZONTAL_ALIGNMENT_CENTER, cx * 2.0, 66, Color("#ffd54f"))
 
-		# Center Pack Name
-		var pack_name: String = pack_info["name"]
-		draw_string_outline(font_reg, Vector2(198.0, 736.0), pack_name, HORIZONTAL_ALIGNMENT_CENTER, 324.0, 21, 6, Color("#0d051a"))
-		draw_string(font_reg, Vector2(198.0, 736.0), pack_name, HORIZONTAL_ALIGNMENT_CENTER, 324.0, 21, Color.WHITE)
+	# MASH 3D layered cartoon shadow
+	for off_step in [12.0, 8.0, 4.0]:
+		draw_string(font, Vector2(0, y2 + off_step), "MASH", HORIZONTAL_ALIGNMENT_CENTER, cx * 2.0, 80, Color("#0a0414"))
+	draw_string_outline(font, Vector2(0, y2), "MASH", HORIZONTAL_ALIGNMENT_CENTER, cx * 2.0, 80, 18, Color("#1a0833"))
+	draw_string(font, Vector2(0, y2), "MASH", HORIZONTAL_ALIGNMENT_CENTER, cx * 2.0, 80, Color("#ff6e40"))
 
-	# 3 Dot indicators under pack selector (Y: 768)
-	var dot_center_x := VIEW_W * 0.5
-	for p_idx in range(MonsterData.PACKS.size()):
-		var dx := dot_center_x + float(p_idx - 1) * 26.0
-		if p_idx == _current_pack_idx:
-			var active_rect := Rect2(dx - 10.0, 766.0, 20.0, 7.0)
-			var sb_dot := StyleBoxFlat.new()
-			sb_dot.bg_color = pack_col
-			sb_dot.set_corner_radius_all(4)
-			draw_style_box(sb_dot, active_rect)
-		else:
-			draw_circle(Vector2(dx, 769.5), 3.5, Color(0.48, 0.36, 0.68, 0.45))
+	# Sparkling stars around title
+	var star_t1 := fmod(_time * 2.5, TAU)
+	var star_s1 := 8.0 + sin(star_t1) * 3.5
+	_draw_star(Vector2(cx - 170.0, y1 - 25.0), star_s1, Color(1.0, 0.95, 0.6, 0.85))
 
-	# 5. Best Score Badge (Y: 788 - 840)
-	var score_badge_rect := Rect2(180.0, 788.0, 360.0, 52.0)
-	var sb_score := StyleBoxFlat.new()
-	sb_score.bg_color = Color(0.08, 0.16, 0.28, 0.85)
-	sb_score.border_color = Color("#26c6da")
-	sb_score.set_border_width_all(2)
-	sb_score.set_corner_radius_all(26)
-	draw_style_box(sb_score, score_badge_rect)
+	var star_t2 := fmod(_time * 2.5 + 2.0, TAU)
+	var star_s2 := 7.0 + sin(star_t2) * 3.0
+	_draw_star(Vector2(cx + 165.0, y2 + 10.0), star_s2, Color(1.0, 0.9, 0.7, 0.85))
 
-	if font_reg != null:
-		var score_label: String = "★ BEST: %s" % _format_number(_best_score) if _best_score > 0 else "★ TAP TO PLAY ★"
-		var score_col: Color = Color("#80deea") if _best_score > 0 else Color("#b2ebf2")
-		draw_string_outline(font_reg, Vector2(score_badge_rect.position.x, score_badge_rect.position.y + 34.0), score_label, HORIZONTAL_ALIGNMENT_CENTER, score_badge_rect.size.x, 21, 6, Color("#051923"))
-		draw_string(font_reg, Vector2(score_badge_rect.position.x, score_badge_rect.position.y + 34.0), score_label, HORIZONTAL_ALIGNMENT_CENTER, score_badge_rect.size.x, 21, score_col)
+func _draw_star(center: Vector2, size: float, col: Color) -> void:
+	var pts := PackedVector2Array([
+		center + Vector2(0, -size),
+		center + Vector2(size * 0.25, -size * 0.25),
+		center + Vector2(size, 0),
+		center + Vector2(size * 0.25, size * 0.25),
+		center + Vector2(0, size),
+		center + Vector2(-size * 0.25, size * 0.25),
+		center + Vector2(-size, 0),
+		center + Vector2(-size * 0.25, -size * 0.25)
+	])
+	draw_colored_polygon(pts, col)
 
-	# 6. Start Button (Y: 862 - 968)
-	var pulse: float = 1.0 + 0.02 * sin(_time * 4.5)
-	var btn_rect := _btn_start_rect.grow((pulse - 1.0) * 50.0)
+func _draw_play_button(rect: Rect2, font: Font) -> void:
+	var pulse := 1.0 + 0.022 * sin(_time * 4.8)
+	var btn := rect.grow((pulse - 1.0) * 45.0)
 
-	# Shadow
+	# 3D Depth Shadow
 	var sb_shadow := StyleBoxFlat.new()
-	sb_shadow.bg_color = Color("#1b5e20")
+	sb_shadow.bg_color = Color("#144d18")
 	sb_shadow.set_corner_radius_all(32)
-	draw_style_box(sb_shadow, Rect2(btn_rect.position + Vector2(0, 8), btn_rect.size))
+	draw_style_box(sb_shadow, Rect2(btn.position.x, btn.position.y + 10.0, btn.size.x, btn.size.y))
 
-	# Main Body
-	var sb_btn := StyleBoxFlat.new()
-	sb_btn.bg_color = Color("#43a047")
-	sb_btn.border_color = Color("#c8e6c9")
-	sb_btn.set_border_width_all(4)
-	sb_btn.set_corner_radius_all(32)
-	draw_style_box(sb_btn, btn_rect)
+	# Main Face
+	var sb_face := StyleBoxFlat.new()
+	sb_face.bg_color = Color("#43a047")
+	sb_face.border_color = Color("#b9f6ca")
+	sb_face.set_border_width_all(4)
+	sb_face.set_corner_radius_all(32)
+	draw_style_box(sb_face, btn)
 
-	# Glossy highlight
+	# Specular Gloss Curve
 	var sb_gloss := StyleBoxFlat.new()
-	sb_gloss.bg_color = Color(1.0, 1.0, 1.0, 0.14)
+	sb_gloss.bg_color = Color(1.0, 1.0, 1.0, 0.18)
 	sb_gloss.set_corner_radius_all(20)
-	var gloss_rect := Rect2(btn_rect.position.x + 10.0, btn_rect.position.y + 5.0, btn_rect.size.x - 20.0, btn_rect.size.y * 0.44)
+	var gloss_rect := Rect2(btn.position.x + 12.0, btn.position.y + 6.0, btn.size.x - 24.0, btn.size.y * 0.44)
 	draw_style_box(sb_gloss, gloss_rect)
 
-	if font_reg != null:
-		var text_y := btn_rect.position.y + btn_rect.size.y * 0.5 + 13.0
-		draw_string_outline(font_reg, Vector2(btn_rect.position.x, text_y), "START GAME", HORIZONTAL_ALIGNMENT_CENTER, btn_rect.size.x, 38, 10, Color("#0a290d"))
-		draw_string(font_reg, Vector2(btn_rect.position.x, text_y), "START GAME", HORIZONTAL_ALIGNMENT_CENTER, btn_rect.size.x, 38, Color.WHITE)
+	# Mathematical horizontal & vertical centering of [ ▶ PLAY ] compound lockup
+	var font_size: int = 42
+	var text_w: float = 135.0
+	if font != null:
+		text_w = font.get_string_size("PLAY", HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 
-	# 7. How To Play Quick Guide (Y: 1000 - 1160)
-	var guide_rect := Rect2(100.0, 1000.0, 520.0, 160.0)
-	var sb_guide := StyleBoxFlat.new()
-	sb_guide.bg_color = Color(0.16, 0.10, 0.30, 0.65)
-	sb_guide.border_color = Color(0.55, 0.38, 0.85, 0.30)
-	sb_guide.set_border_width_all(2)
-	sb_guide.set_corner_radius_all(24)
-	draw_style_box(sb_guide, guide_rect)
+	var icon_w: float = 24.0
+	var icon_h: float = 30.0
+	var gap: float = 18.0
+	var total_w: float = icon_w + gap + text_w
 
-	if font_reg != null:
-		draw_string_outline(font_reg, Vector2(guide_rect.position.x, 1032.0), "HOW TO PLAY", HORIZONTAL_ALIGNMENT_CENTER, guide_rect.size.x, 15, 4, Color("#0d051a"))
-		draw_string(font_reg, Vector2(guide_rect.position.x, 1032.0), "HOW TO PLAY", HORIZONTAL_ALIGNMENT_CENTER, guide_rect.size.x, 15, Color("#b39ddb"))
+	var btn_center: Vector2 = btn.position + btn.size * 0.5
+	var content_start_x: float = btn_center.x - total_w * 0.5
 
-		var tip_x := guide_rect.position.x + 24.0
-		var tip_w := guide_rect.size.x - 48.0
-		draw_circle(Vector2(tip_x + 6.0, 1066.0), 4.0, Color("#ffd54f"))
-		draw_string(font_reg, Vector2(tip_x + 20.0, 1072.0), "Slide & release to drop monsters", HORIZONTAL_ALIGNMENT_LEFT, tip_w, 16, Color("#e0e0e0"))
+	# Play Triangle Icon (Left edge at content_start_x, right edge at content_start_x + icon_w)
+	var tri_shadow := PackedVector2Array([
+		Vector2(content_start_x, btn_center.y - icon_h * 0.5 + 2.0),
+		Vector2(content_start_x + icon_w, btn_center.y + 2.0),
+		Vector2(content_start_x, btn_center.y + icon_h * 0.5 + 2.0)
+	])
+	draw_colored_polygon(tri_shadow, Color("#0a290d"))
 
-		draw_circle(Vector2(tip_x + 6.0, 1102.0), 4.0, Color("#29b6f6"))
-		draw_string(font_reg, Vector2(tip_x + 20.0, 1108.0), "Match identical monsters to evolve", HORIZONTAL_ALIGNMENT_LEFT, tip_w, 16, Color("#e0e0e0"))
+	var tri_front := PackedVector2Array([
+		Vector2(content_start_x, btn_center.y - icon_h * 0.5),
+		Vector2(content_start_x + icon_w, btn_center.y),
+		Vector2(content_start_x, btn_center.y + icon_h * 0.5)
+	])
+	draw_colored_polygon(tri_front, Color.WHITE)
 
-		draw_circle(Vector2(tip_x + 6.0, 1138.0), 4.0, Color("#ff7043"))
-		draw_string(font_reg, Vector2(tip_x + 20.0, 1144.0), "Don't let monsters pass top line!", HORIZONTAL_ALIGNMENT_LEFT, tip_w, 16, Color("#ffcc80"))
+	# "PLAY" Text (Left edge at content_start_x + icon_w + gap, right edge at content_start_x + total_w)
+	if font != null:
+		var text_x := content_start_x + icon_w + gap
+		var text_y := btn_center.y + 14.0
+		draw_string_outline(font, Vector2(text_x, text_y), "PLAY", HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 10, Color("#0a290d"))
+		draw_string(font, Vector2(text_x, text_y), "PLAY", HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color.WHITE)
 
-	# 8. Bottom Ground (Y: 1225 - 1280) - matches Main.gd FLOOR_Y = 1225
-	draw_rect(Rect2(0, 1225, VIEW_W, 55), Color("#2d1b4e"))
-	draw_line(Vector2(0, 1225), Vector2(VIEW_W, 1225), Color("#8e65f0"), 6.0)
+func _draw_squad_tokens(center_y: float, screen_w: float) -> void:
+	var cx := screen_w * 0.5
+	var spacing := 96.0
+
+	for i in range(MonsterData.PACKS.size()):
+		var tok_x := cx + float(i - 1) * spacing
+		var tok_pos := Vector2(tok_x, center_y)
+		var is_active := (i == _current_pack_idx)
+		var base_r := 34.0 if is_active else 27.0
+		var bounce := sin(_time * 4.0) * 3.0 if is_active else 0.0
+		var draw_pos := tok_pos + Vector2(0, -bounce)
+
+		# Drop shadow
+		draw_circle(draw_pos + Vector2(0, 5), base_r, Color(0.06, 0.03, 0.12, 0.5))
+
+		# Token background circle
+		draw_circle(draw_pos, base_r, Color("#22133e"))
+
+		# Monster Face inside token
+		var leader_id: int = MonsterData.PACKS[i]["ids"][0]
+		var tex: Texture2D = MonsterData.get_texture(leader_id)
+		if tex != null:
+			var tf := MonsterData.get_sprite_transform_for_radius(leader_id, base_r * 0.88)
+			var sc: Vector2 = tf["scale"]
+			var off: Vector2 = tf["offset"]
+			draw_set_transform(draw_pos + off, 0.0, sc)
+			draw_texture(tex, -tex.get_size() * 0.5)
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+		# Border ring
+		if is_active:
+			draw_arc(draw_pos, base_r + 2.0, 0.0, TAU, 32, Color("#ffd54f"), 3.5, true)
+		else:
+			draw_arc(draw_pos, base_r + 1.0, 0.0, TAU, 24, Color(1.0, 1.0, 1.0, 0.25), 1.5, true)
+
+func _draw_trophy_badge(center: Vector2, score: int, font: Font) -> void:
+	if score <= 0:
+		return
+	var text := _format_number(score)
+	var badge_w := 140.0
+	var badge_h := 44.0
+	var rect := Rect2(center.x, center.y - badge_h * 0.5, badge_w, badge_h)
+
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.12, 0.07, 0.24, 0.85)
+	sb.border_color = Color("#ffca28")
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(22)
+	draw_style_box(sb, rect)
+
+	# Little Gold Trophy icon
+	var tx := rect.position.x + 20.0
+	var ty := center.y
+	var cup := PackedVector2Array([
+		Vector2(tx - 7.0, ty - 8.0),
+		Vector2(tx + 7.0, ty - 8.0),
+		Vector2(tx + 5.0, ty + 2.0),
+		Vector2(tx - 5.0, ty + 2.0)
+	])
+	draw_colored_polygon(cup, Color("#ffd54f"))
+	draw_line(Vector2(tx, ty + 2.0), Vector2(tx, ty + 6.0), Color("#ffb300"), 3.0)
+	draw_line(Vector2(tx - 6.0, ty + 7.0), Vector2(tx + 6.0, ty + 7.0), Color("#ffd54f"), 3.0)
+
+	if font != null:
+		var text_x := tx + 12.0
+		var text_w := rect.size.x - (text_x - rect.position.x) - 8.0
+		draw_string_outline(font, Vector2(text_x, ty + 7.0), text, HORIZONTAL_ALIGNMENT_CENTER, text_w, 19, 5, Color("#0d051a"))
+		draw_string(font, Vector2(text_x, ty + 7.0), text, HORIZONTAL_ALIGNMENT_CENTER, text_w, 19, Color("#fff9c4"))
+
+func _draw_audio_button(center: Vector2, muted: bool) -> void:
+	draw_circle(center, 24.0, Color(0.16, 0.09, 0.30, 0.85))
+	draw_arc(center, 24.0, 0.0, TAU, 32, Color(0.65, 0.45, 0.95, 0.45), 2.0, true)
+
+	var spk_col := Color("#b39ddb")
+	draw_rect(Rect2(center.x - 10.0, center.y - 6.0, 7.0, 12.0), spk_col)
+	var cone := PackedVector2Array([
+		Vector2(center.x - 3.0, center.y - 6.0),
+		Vector2(center.x + 5.0, center.y - 12.0),
+		Vector2(center.x + 5.0, center.y + 12.0),
+		Vector2(center.x - 3.0, center.y + 6.0)
+	])
+	draw_colored_polygon(cone, spk_col)
+
+	if not muted:
+		draw_arc(center + Vector2(4.0, 0), 8.0, -0.65, 0.65, 8, spk_col, 2.5)
+		draw_arc(center + Vector2(4.0, 0), 14.0, -0.65, 0.65, 8, spk_col, 2.5)
+	else:
+		draw_line(center + Vector2(-12.0, -12.0), center + Vector2(12.0, 12.0), Color("#ef5350"), 3.0)
