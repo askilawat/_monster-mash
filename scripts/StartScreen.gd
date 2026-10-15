@@ -8,6 +8,7 @@ var _time: float = 0.0
 var _best_score: int = 0
 var _current_pack_idx: int = 0
 var _starting: bool = false
+var _is_muted: bool = false
 var _sfx: SoundFX
 var _mascots: Array[Dictionary] = []
 var _particles: Array[Dictionary] = []
@@ -21,7 +22,9 @@ func _ready() -> void:
 	if cfg.load(SAVE_PATH) == OK:
 		_best_score = int(cfg.get_value("stats", "best_score", 0))
 		_current_pack_idx = clampi(int(cfg.get_value("stats", "pack_idx", 0)), 0, MonsterData.PACKS.size() - 1)
-		_sfx.muted = bool(cfg.get_value("settings", "muted", false))
+		_is_muted = bool(cfg.get_value("settings", "muted", false))
+		if _sfx != null:
+			_sfx.muted = _is_muted
 
 	_refresh_mascots()
 
@@ -91,13 +94,15 @@ func _select_pack(new_idx: int) -> void:
 	queue_redraw()
 
 func _toggle_mute() -> void:
-	_sfx.muted = !_sfx.muted
+	_is_muted = !_is_muted
+	if _sfx != null:
+		_sfx.muted = _is_muted
 	var cfg := ConfigFile.new()
 	if cfg.load(SAVE_PATH) != OK:
 		cfg = ConfigFile.new()
-	cfg.set_value("settings", "muted", _sfx.muted)
+	cfg.set_value("settings", "muted", _is_muted)
 	cfg.save(SAVE_PATH)
-	if not _sfx.muted:
+	if not _is_muted and _sfx != null:
 		_sfx.play_click()
 	queue_redraw()
 
@@ -147,21 +152,25 @@ func _unhandled_input(event: InputEvent) -> void:
 	var screen_h := maxf(v_size.y, VIEW_H)
 	var cx := screen_w * 0.5
 
-	# 1. Audio toggle button (top right)
-	var audio_pos := Vector2(screen_w - 60.0, 56.0)
-	if (click_pos - audio_pos).length() < 34.0:
+	# 1. Audio toggle button (top right with symmetric padding)
+	var top_bar_pad_x: float = 36.0
+	var top_bar_y: float = 66.0
+	var audio_pos := Vector2(screen_w - top_bar_pad_x - 26.0, top_bar_y)
+	if (click_pos - audio_pos).length() < 36.0:
 		_toggle_mute()
 		return
 
-	# 2. Main PLAY button (center bottom)
-	var play_y := screen_h * 0.73
-	var btn_rect := Rect2(cx - 200.0, play_y - 52.0, 400.0, 104.0)
+	# 2. Main PLAY button (centered)
+	var play_y := screen_h * 0.70
+	var btn_w := 380.0
+	var btn_h := 100.0
+	var btn_rect := Rect2(cx - btn_w * 0.5, play_y - btn_h * 0.5, btn_w, btn_h)
 	if btn_rect.grow(16.0).has_point(click_pos):
 		_start_game()
 		return
 
-	# 3. Squad Tokens (bottom)
-	var squad_y := screen_h * 0.87
+	# 3. Squad Selection Dock Buttons (bottom)
+	var squad_y := screen_h * 0.84
 	var spacing := 96.0
 	for i in range(MonsterData.PACKS.size()):
 		var tok_pos := Vector2(cx + float(i - 1) * spacing, squad_y)
@@ -216,7 +225,7 @@ func _draw() -> void:
 		draw_circle(Vector2(p["x"], p["y"]), p["radius"], Color(0.72, 0.55, 1.0, pulse))
 
 	# Stage ambient lighting
-	var stage_y := screen_h * 0.44
+	var stage_y := screen_h * 0.43
 	var stage_center := Vector2(cx, stage_y)
 	draw_circle(stage_center, 280.0, Color(0.35, 0.18, 0.65, 0.18))
 	draw_circle(stage_center, 190.0, Color(0.48, 0.28, 0.85, 0.22))
@@ -228,9 +237,11 @@ func _draw() -> void:
 	draw_line(Vector2(-50, ground_y), Vector2(screen_w + 50, ground_y), Color("#7c4dff"), 5.0)
 	draw_line(Vector2(-50, ground_y + 3), Vector2(screen_w + 50, ground_y + 3), Color("#b388ff"), 2.0)
 
-	# 3. Top Bar (Trophy on Left, Audio on Right)
-	_draw_trophy_badge(Vector2(50.0, 56.0), _best_score, font_reg)
-	_draw_audio_button(Vector2(screen_w - 60.0, 56.0), _sfx.muted)
+	# 3. Top Bar (Trophy on Left, Audio on Right with symmetric top_bar_pad_x)
+	var top_bar_pad_x: float = 36.0
+	var top_bar_y: float = 66.0
+	_draw_trophy_badge(top_bar_pad_x, top_bar_y, _best_score, font_reg)
+	_draw_audio_button(Vector2(screen_w - top_bar_pad_x - 26.0, top_bar_y), _is_muted)
 
 	# 4. Big Cartoon Title Logo
 	var title_y := screen_h * 0.17
@@ -266,14 +277,16 @@ func _draw() -> void:
 			draw_texture(tex, -tex.get_size() * 0.5)
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-	# 6. Juicy PLAY Button
-	var play_y := screen_h * 0.73
-	var btn_rect := Rect2(cx - 200.0, play_y - 52.0, 400.0, 104.0)
+	# 6. Juicy PLAY Button (Center-Aligned)
+	var play_y := screen_h * 0.70
+	var btn_w := 380.0
+	var btn_h := 100.0
+	var btn_rect := Rect2(cx - btn_w * 0.5, play_y - btn_h * 0.5, btn_w, btn_h)
 	_draw_play_button(btn_rect, font_reg)
 
-	# 7. Visual Squad Selection Carousel
-	var squad_y := screen_h * 0.87
-	_draw_squad_tokens(squad_y, screen_w)
+	# 7. Visual Squad Selection Dock (Padded Container with Centered Tokens)
+	var squad_y := screen_h * 0.84
+	_draw_squad_dock(squad_y, screen_w, font_reg)
 
 func _draw_title(cx: float, base_y: float, font: Font) -> void:
 	if font == null:
@@ -377,20 +390,40 @@ func _draw_play_button(rect: Rect2, font: Font) -> void:
 		draw_string_outline(font, Vector2(text_x, text_y), "PLAY", HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 10, Color("#0a290d"))
 		draw_string(font, Vector2(text_x, text_y), "PLAY", HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color.WHITE)
 
-func _draw_squad_tokens(center_y: float, screen_w: float) -> void:
+func _draw_squad_dock(center_y: float, screen_w: float, font: Font) -> void:
 	var cx := screen_w * 0.5
-	var spacing := 96.0
+	var dock_w := 340.0
+	var dock_h := 88.0
+	var dock_rect := Rect2(cx - dock_w * 0.5, center_y - dock_h * 0.5, dock_w, dock_h)
 
+	# Squad Name label above the dock (Center-aligned)
+	if font != null:
+		var pack_name: String = MonsterData.PACKS[_current_pack_idx]["name"]
+		var pack_col: Color = MonsterData.PACKS[_current_pack_idx]["colors"][0]
+		var label_y := dock_rect.position.y - 12.0
+		draw_string_outline(font, Vector2(0, label_y), pack_name, HORIZONTAL_ALIGNMENT_CENTER, screen_w, 16, 5, Color("#0d051a"))
+		draw_string(font, Vector2(0, label_y), pack_name, HORIZONTAL_ALIGNMENT_CENTER, screen_w, 16, pack_col.lerp(Color.WHITE, 0.3))
+
+	# Dock Background & Outer Border
+	var sb_dock := StyleBoxFlat.new()
+	sb_dock.bg_color = Color(0.12, 0.07, 0.22, 0.80)
+	sb_dock.border_color = Color(0.55, 0.38, 0.85, 0.35)
+	sb_dock.set_border_width_all(2)
+	sb_dock.set_corner_radius_all(32)
+	draw_style_box(sb_dock, dock_rect)
+
+	# 3 Squad Tokens centered horizontally inside the dock
+	var spacing := 96.0
 	for i in range(MonsterData.PACKS.size()):
 		var tok_x := cx + float(i - 1) * spacing
 		var tok_pos := Vector2(tok_x, center_y)
 		var is_active := (i == _current_pack_idx)
-		var base_r := 34.0 if is_active else 27.0
-		var bounce := sin(_time * 4.0) * 3.0 if is_active else 0.0
+		var base_r := 32.0 if is_active else 26.0
+		var bounce := sin(_time * 4.0) * 2.5 if is_active else 0.0
 		var draw_pos := tok_pos + Vector2(0, -bounce)
 
 		# Drop shadow
-		draw_circle(draw_pos + Vector2(0, 5), base_r, Color(0.06, 0.03, 0.12, 0.5))
+		draw_circle(draw_pos + Vector2(0, 4.0), base_r, Color(0.05, 0.02, 0.10, 0.45))
 
 		# Token background circle
 		draw_circle(draw_pos, base_r, Color("#22133e"))
@@ -410,26 +443,38 @@ func _draw_squad_tokens(center_y: float, screen_w: float) -> void:
 		if is_active:
 			draw_arc(draw_pos, base_r + 2.0, 0.0, TAU, 32, Color("#ffd54f"), 3.5, true)
 		else:
-			draw_arc(draw_pos, base_r + 1.0, 0.0, TAU, 24, Color(1.0, 1.0, 1.0, 0.25), 1.5, true)
+			draw_arc(draw_pos, base_r + 1.0, 0.0, TAU, 24, Color(1.0, 1.0, 1.0, 0.22), 1.5, true)
 
-func _draw_trophy_badge(center: Vector2, score: int, font: Font) -> void:
+func _draw_trophy_badge(left_x: float, center_y: float, score: int, font: Font) -> void:
 	if score <= 0:
 		return
 	var text := _format_number(score)
-	var badge_w := 140.0
-	var badge_h := 44.0
-	var rect := Rect2(center.x, center.y - badge_h * 0.5, badge_w, badge_h)
+	var font_size := 19
+	var text_w := 60.0
+	if font != null:
+		text_w = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+
+	# 18px trophy icon + 10px gap + text_w
+	var icon_w := 18.0
+	var gap := 10.0
+	var total_content_w := icon_w + gap + text_w
+	var badge_w := maxf(total_content_w + 32.0, 136.0)
+	var badge_h := 46.0
+	var rect := Rect2(left_x, center_y - badge_h * 0.5, badge_w, badge_h)
 
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.12, 0.07, 0.24, 0.85)
 	sb.border_color = Color("#ffca28")
 	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(22)
+	sb.set_corner_radius_all(23)
 	draw_style_box(sb, rect)
 
+	# Content centered horizontally inside badge
+	var content_start_x := rect.position.x + (rect.size.x - total_content_w) * 0.5
+
 	# Little Gold Trophy icon
-	var tx := rect.position.x + 20.0
-	var ty := center.y
+	var tx := content_start_x + icon_w * 0.5
+	var ty := center_y
 	var cup := PackedVector2Array([
 		Vector2(tx - 7.0, ty - 8.0),
 		Vector2(tx + 7.0, ty - 8.0),
@@ -441,27 +486,41 @@ func _draw_trophy_badge(center: Vector2, score: int, font: Font) -> void:
 	draw_line(Vector2(tx - 6.0, ty + 7.0), Vector2(tx + 6.0, ty + 7.0), Color("#ffd54f"), 3.0)
 
 	if font != null:
-		var text_x := tx + 12.0
-		var text_w := rect.size.x - (text_x - rect.position.x) - 8.0
-		draw_string_outline(font, Vector2(text_x, ty + 7.0), text, HORIZONTAL_ALIGNMENT_CENTER, text_w, 19, 5, Color("#0d051a"))
-		draw_string(font, Vector2(text_x, ty + 7.0), text, HORIZONTAL_ALIGNMENT_CENTER, text_w, 19, Color("#fff9c4"))
+		var text_x := content_start_x + icon_w + gap
+		draw_string_outline(font, Vector2(text_x, ty + 7.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 5, Color("#0d051a"))
+		draw_string(font, Vector2(text_x, ty + 7.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color("#fff9c4"))
 
 func _draw_audio_button(center: Vector2, muted: bool) -> void:
-	draw_circle(center, 24.0, Color(0.16, 0.09, 0.30, 0.85))
-	draw_arc(center, 24.0, 0.0, TAU, 32, Color(0.65, 0.45, 0.95, 0.45), 2.0, true)
+	var btn_r := 26.0
+	draw_circle(center, btn_r, Color(0.16, 0.09, 0.30, 0.85))
+	draw_arc(center, btn_r, 0.0, TAU, 32, Color(0.65, 0.45, 0.95, 0.45), 2.0, true)
 
 	var spk_col := Color("#b39ddb")
-	draw_rect(Rect2(center.x - 10.0, center.y - 6.0, 7.0, 12.0), spk_col)
-	var cone := PackedVector2Array([
-		Vector2(center.x - 3.0, center.y - 6.0),
-		Vector2(center.x + 5.0, center.y - 12.0),
-		Vector2(center.x + 5.0, center.y + 12.0),
-		Vector2(center.x - 3.0, center.y + 6.0)
-	])
-	draw_colored_polygon(cone, spk_col)
 
 	if not muted:
-		draw_arc(center + Vector2(4.0, 0), 8.0, -0.65, 0.65, 8, spk_col, 2.5)
-		draw_arc(center + Vector2(4.0, 0), 14.0, -0.65, 0.65, 8, spk_col, 2.5)
+		# Unmuted: speaker shifted -4px to center the combined [speaker + waves] lockup
+		var ox := center.x - 4.0
+		var oy := center.y
+		draw_rect(Rect2(ox - 7.0, oy - 6.0, 6.0, 12.0), spk_col)
+		var cone := PackedVector2Array([
+			Vector2(ox - 1.0, oy - 6.0),
+			Vector2(ox + 6.0, oy - 12.0),
+			Vector2(ox + 6.0, oy + 12.0),
+			Vector2(ox - 1.0, oy + 6.0)
+		])
+		draw_colored_polygon(cone, spk_col)
+		draw_arc(Vector2(ox + 5.0, oy), 7.0, -0.65, 0.65, 8, spk_col, 2.5)
+		draw_arc(Vector2(ox + 5.0, oy), 13.0, -0.65, 0.65, 8, spk_col, 2.5)
 	else:
-		draw_line(center + Vector2(-12.0, -12.0), center + Vector2(12.0, 12.0), Color("#ef5350"), 3.0)
+		# Muted: speaker centered with a clean diagonal red slash
+		var ox := center.x
+		var oy := center.y
+		draw_rect(Rect2(ox - 7.0, oy - 6.0, 6.0, 12.0), spk_col)
+		var cone := PackedVector2Array([
+			Vector2(ox - 1.0, oy - 6.0),
+			Vector2(ox + 6.0, oy - 12.0),
+			Vector2(ox + 6.0, oy + 12.0),
+			Vector2(ox - 1.0, oy + 6.0)
+		])
+		draw_colored_polygon(cone, spk_col)
+		draw_line(Vector2(center.x - 13.0, center.y - 13.0), Vector2(center.x + 13.0, center.y + 13.0), Color("#ef5350"), 3.0)

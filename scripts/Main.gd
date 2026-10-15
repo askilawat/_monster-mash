@@ -40,6 +40,7 @@ var highest_tier_reached: int = 0
 var max_danger_ratio: float = 0.0
 var warning_sound_cooldown: float = 0.0
 var is_game_over: bool = false
+var is_muted: bool = false
 
 # Screen Shake & Visual Polish
 var shake_strength: float = 0.0
@@ -59,7 +60,6 @@ var _monster_scene: PackedScene = preload("res://scenes/Monster.tscn")
 
 func _ready() -> void:
 	randomize()
-	_load_save_data()
 
 	# Enforce 2D physics gravity
 	ProjectSettings.set_setting("physics/2d/default_gravity", 980.0)
@@ -69,6 +69,7 @@ func _ready() -> void:
 	_sfx.name = "SoundFX"
 	add_child(_sfx)
 
+	_load_save_data()
 	_build_floor_and_walls()
 
 	_monsters_container = Node2D.new()
@@ -211,10 +212,8 @@ func _pick_spawn_tier(avoid_tier: int = -1) -> int:
 	return 0
 
 func _clamp_dropper_x(raw_x: float) -> float:
-	var mid: int = MonsterData.get_monster_id(current_tier, current_pack_idx)
 	var base_r: float = MonsterData.TIER_RADII[current_tier]
-	var rx: float = MonsterData.get_monster_radii(mid, base_r).x
-	return clampf(raw_x, WALL_LEFT + rx + 4.0, WALL_RIGHT - rx - 4.0)
+	return clampf(raw_x, WALL_LEFT + base_r + 4.0, WALL_RIGHT - base_r - 4.0)
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
@@ -393,7 +392,8 @@ func _execute_merge(monster_a: Monster, monster_b: Monster) -> void:
 			merged_tier, combo_bonus, combo_count
 		])
 		var boss_col: Color = MonsterData.get_monster_color(MonsterData.TIER_COUNT - 1, current_pack_idx)
-		_spawn_merge_effect(mid_pos, boss_col, 210.0, combo_bonus, combo_count)
+		var boss_r: float = MonsterData.TIER_RADII[MonsterData.TIER_COUNT - 1]
+		_spawn_merge_effect(mid_pos, boss_col, boss_r, combo_bonus, combo_count)
 		_sfx.play_mega_merge()
 		shake_strength = 16.0
 
@@ -660,7 +660,9 @@ func _load_save_data() -> void:
 	if cfg.load(SAVE_PATH) == OK:
 		best_score = int(cfg.get_value("stats", "best_score", 0))
 		current_pack_idx = clampi(int(cfg.get_value("stats", "pack_idx", 0)), 0, MonsterData.PACKS.size() - 1)
-		_sfx.muted = bool(cfg.get_value("settings", "muted", false))
+		is_muted = bool(cfg.get_value("settings", "muted", false))
+		if _sfx != null:
+			_sfx.muted = is_muted
 
 func _save_best_score() -> void:
 	var cfg := ConfigFile.new()
@@ -668,7 +670,8 @@ func _save_best_score() -> void:
 		cfg = ConfigFile.new()
 	cfg.set_value("stats", "best_score", best_score)
 	cfg.set_value("stats", "pack_idx", current_pack_idx)
-	cfg.set_value("settings", "muted", _sfx.muted)
+	var m: bool = _sfx.muted if _sfx != null else is_muted
+	cfg.set_value("settings", "muted", m)
 	cfg.save(SAVE_PATH)
 
 func _draw() -> void:
@@ -709,7 +712,7 @@ func _draw() -> void:
 	if font_reg != null:
 		var card_w: float = 116.0
 		var card_h: float = 86.0
-		var card_y: float = 24.0
+		var card_y: float = 20.0
 		var pad_x: float = 18.0
 
 		var best_card_x: float = WALL_LEFT + pad_x
@@ -722,15 +725,18 @@ func _draw() -> void:
 		sb_best.set_border_width_all(2)
 		sb_best.set_corner_radius_all(16)
 		draw_style_box(sb_best, Rect2(best_card_x, card_y, card_w, card_h))
-		draw_string(font_reg, Vector2(best_card_x, card_y + 24.0), "BEST", HORIZONTAL_ALIGNMENT_CENTER, card_w, 14, Color("#b39ddb"))
+		draw_string(font_reg, Vector2(best_card_x, card_y + 22.0), "BEST", HORIZONTAL_ALIGNMENT_CENTER, card_w, 13, Color("#b39ddb"))
 		draw_string_outline(font_reg, Vector2(best_card_x, card_y + 64.0), str(best_score), HORIZONTAL_ALIGNMENT_CENTER, card_w, 24, 6, Color("#0d051a"))
 		draw_string(font_reg, Vector2(best_card_x, card_y + 64.0), str(best_score), HORIZONTAL_ALIGNMENT_CENTER, card_w, 24, Color("#4dd0e1"))
 
-		# Current Score (Center)
+		# Current Score (Center - Cleanly separated label and hero score count)
 		var score_str := str(int(round(display_score)))
-		draw_string(font_reg, Vector2(0, card_y + 24.0), "SCORE", HORIZONTAL_ALIGNMENT_CENTER, screen_w, 13, Color("#9575cd"))
-		draw_string_outline(font_reg, Vector2(0, card_y + 70.0), score_str, HORIZONTAL_ALIGNMENT_CENTER, screen_w, 52, 14, Color("#0d051a"))
-		draw_string(font_reg, Vector2(0, card_y + 70.0), score_str, HORIZONTAL_ALIGNMENT_CENTER, screen_w, 52, Color("#ffdf5d"))
+		var lbl_score_y := card_y + 20.0
+		var val_score_y := card_y + 82.0
+		draw_string_outline(font_reg, Vector2(0, lbl_score_y), "SCORE", HORIZONTAL_ALIGNMENT_CENTER, screen_w, 13, 4, Color("#0d051a"))
+		draw_string(font_reg, Vector2(0, lbl_score_y), "SCORE", HORIZONTAL_ALIGNMENT_CENTER, screen_w, 13, Color("#b39ddb"))
+		draw_string_outline(font_reg, Vector2(0, val_score_y), score_str, HORIZONTAL_ALIGNMENT_CENTER, screen_w, 44, 7, Color("#0d051a"))
+		draw_string(font_reg, Vector2(0, val_score_y), score_str, HORIZONTAL_ALIGNMENT_CENTER, screen_w, 44, Color("#ffdf5d"))
 
 		# NEXT Monster Preview Card (Top Right)
 		var sb_next := StyleBoxFlat.new()
@@ -739,7 +745,7 @@ func _draw() -> void:
 		sb_next.set_border_width_all(2)
 		sb_next.set_corner_radius_all(16)
 		draw_style_box(sb_next, Rect2(next_card_x, card_y, card_w, card_h))
-		draw_string(font_reg, Vector2(next_card_x, card_y + 24.0), "NEXT", HORIZONTAL_ALIGNMENT_CENTER, card_w, 14, Color("#ffd54f"))
+		draw_string(font_reg, Vector2(next_card_x, card_y + 22.0), "NEXT", HORIZONTAL_ALIGNMENT_CENTER, card_w, 13, Color("#ffd54f"))
 
 		# Draw Next Monster Icon inside Card (perfectly centered horizontally & vertically in preview slot)
 		var next_mid: int = MonsterData.get_monster_id(next_tier, current_pack_idx)
@@ -775,9 +781,8 @@ func _draw_top_monster() -> void:
 	if can_drop:
 		var mid: int = MonsterData.get_monster_id(current_tier, current_pack_idx)
 		var base_r: float = MonsterData.TIER_RADII[current_tier]
-		var radii: Vector2 = MonsterData.get_monster_radii(mid, base_r)
 
-		var step_y: float = DROP_Y + radii.y + 10.0
+		var step_y: float = DROP_Y + base_r + 10.0
 		while step_y < FLOOR_Y - 12.0:
 			draw_circle(Vector2(dx, step_y), 3.0, Color(col.r, col.g, col.b, 0.45 if is_dragging else 0.25))
 			step_y += 22.0
@@ -785,7 +790,7 @@ func _draw_top_monster() -> void:
 		# Monster ready to drop at top position (no visible collision circle)
 		var tex: Texture2D = MonsterData.get_texture(mid)
 		if tex != null:
-			var tf: Dictionary = MonsterData.get_sprite_transform(mid, radii.x, radii.y)
+			var tf: Dictionary = MonsterData.get_sprite_transform_for_radius(mid, base_r)
 			var sc: Vector2 = tf["scale"]
 			var off: Vector2 = tf["offset"]
 			draw_set_transform(Vector2(dx, DROP_Y) + off, 0.0, sc)
@@ -821,11 +826,12 @@ func _draw_game_over_overlay() -> void:
 			_overlay_node.draw_string_outline(font_ita, Vector2(modal.position.x, modal.position.y + 114), "NEW BEST SCORE!", HORIZONTAL_ALIGNMENT_CENTER, modal.size.x, 20, 6, Color("#0d051a"))
 			_overlay_node.draw_string(font_ita, Vector2(modal.position.x, modal.position.y + 114), "NEW BEST SCORE!", HORIZONTAL_ALIGNMENT_CENTER, modal.size.x, 20, Color("#ffdf5d"))
 
-		_overlay_node.draw_string(font_reg, Vector2(modal.position.x, modal.position.y + 170), "SCORE", HORIZONTAL_ALIGNMENT_CENTER, modal.size.x, 18, Color("#b39ddb"))
-		_overlay_node.draw_string_outline(font_reg, Vector2(modal.position.x, modal.position.y + 230), str(score), HORIZONTAL_ALIGNMENT_CENTER, modal.size.x, 52, 10, Color("#0d051a"))
-		_overlay_node.draw_string(font_reg, Vector2(modal.position.x, modal.position.y + 230), str(score), HORIZONTAL_ALIGNMENT_CENTER, modal.size.x, 52, Color.WHITE)
+		_overlay_node.draw_string_outline(font_reg, Vector2(modal.position.x, modal.position.y + 162.0), "SCORE", HORIZONTAL_ALIGNMENT_CENTER, modal.size.x, 16, 4, Color("#0d051a"))
+		_overlay_node.draw_string(font_reg, Vector2(modal.position.x, modal.position.y + 162.0), "SCORE", HORIZONTAL_ALIGNMENT_CENTER, modal.size.x, 16, Color("#b39ddb"))
+		_overlay_node.draw_string_outline(font_reg, Vector2(modal.position.x, modal.position.y + 226.0), str(score), HORIZONTAL_ALIGNMENT_CENTER, modal.size.x, 48, 8, Color("#0d051a"))
+		_overlay_node.draw_string(font_reg, Vector2(modal.position.x, modal.position.y + 226.0), str(score), HORIZONTAL_ALIGNMENT_CENTER, modal.size.x, 48, Color.WHITE)
 
-		_overlay_node.draw_string(font_reg, Vector2(modal.position.x, modal.position.y + 275), "BEST: %d" % best_score, HORIZONTAL_ALIGNMENT_CENTER, modal.size.x, 18, Color("#4dd0e1"))
+		_overlay_node.draw_string(font_reg, Vector2(modal.position.x, modal.position.y + 272.0), "BEST: %d" % best_score, HORIZONTAL_ALIGNMENT_CENTER, modal.size.x, 18, Color("#4dd0e1"))
 
 	var center_m := Vector2(VIEW_W * 0.5, modal.position.y + 395.0)
 	var col_m: Color = MonsterData.get_monster_color(highest_tier_reached, current_pack_idx)

@@ -7,17 +7,17 @@ const TIER_COUNT: int = 11
 const MAX_SPAWN_TIER: int = 4 # Dropper spawns Tiers 0..4 (first 5 monsters)
 
 const TIER_RADII: Array[float] = [
-	28.0,  # Tier 0: Tiny (Dewdrop)
-	38.0,  # Tier 1: Small (Pinko)
-	50.0,  # Tier 2: Sprout (Dozer)
-	64.0,  # Tier 3: Medium-Small (Tri-Sprout)
-	80.0,  # Tier 4: Medium (Plumkin)
-	98.0,  # Tier 5: Plump (Tealio)
-	118.0, # Tier 6: Chubby (Archy)
-	140.0, # Tier 7: Big (Goggles)
-	164.0, # Tier 8: Huge (Bloop)
-	190.0, # Tier 9: Giant (Octo-Horn)
-	220.0  # Tier 10: Mega Boss (Mega Chomper)
+	26.0,  # Tier 0: Tiny (Dewdrop)
+	35.0,  # Tier 1: Small (Pinko)
+	45.0,  # Tier 2: Sprout (Dozer)
+	56.0,  # Tier 3: Medium-Small (Tri-Sprout)
+	68.0,  # Tier 4: Medium (Plumkin) - max dropper spawn
+	82.0,  # Tier 5: Plump (Tealio)
+	98.0,  # Tier 6: Chubby (Archy)
+	116.0, # Tier 7: Big (Goggles)
+	136.0, # Tier 8: Huge (Bloop)
+	158.0, # Tier 9: Giant (Octo-Horn)
+	182.0  # Tier 10: Mega Boss (Mega Chomper)
 ]
 
 const TIER_SCORES: Array[int] = [
@@ -25,7 +25,7 @@ const TIER_SCORES: Array[int] = [
 ]
 
 const TIER_MASSES: Array[float] = [
-	1.0, 1.6, 2.4, 3.4, 4.8, 6.5, 8.8, 12.0, 16.0, 21.0, 28.0
+	1.0, 1.5, 2.2, 3.0, 4.2, 5.6, 7.5, 10.0, 13.5, 18.0, 24.0
 ]
 
 # Selectable Monster Packs using all 40 monster assets!
