@@ -17,7 +17,7 @@ var screen_h: float = VIEW_H
 
 const DROP_COOLDOWN_TIME: float = 0.52
 const DANGER_LIMIT_TIME: float = 2.00
-const COMBO_WINDOW_TIME: float = 2.20
+const COMBO_WINDOW_TIME: float = 1.00
 const SAVE_PATH: String = "user://monstar_mash_save.cfg"
 
 # Game State
@@ -50,6 +50,12 @@ var is_muted: bool = false
 var _resume_input_cooldown: float = 0.0
 var _celebrated_best: bool = false
 var _last_tick_x: float = 360.0
+var _spam_streak: int = 0
+var _time_since_last_drop: float = 2.0
+var _drag_start_x: float = 360.0
+var _did_drag_this_drop: bool = false
+var _last_dropped_monster: Monster = null
+var _drop_wait_elapsed: float = 0.0
 
 # Screen Shake & Visual Polish
 var shake_strength: float = 0.0
@@ -353,6 +359,11 @@ func _start_new_game() -> void:
 		child.queue_free()
 
 	_spawn_history.clear()
+	_spam_streak = 0
+	_time_since_last_drop = 2.0
+	_did_drag_this_drop = false
+	_last_dropped_monster = null
+	_drop_wait_elapsed = 0.0
 	current_tier = _pick_spawn_tier(-1)
 	_spawn_history.append(current_tier)
 	next_tier = _pick_spawn_tier(current_tier)
@@ -370,6 +381,11 @@ func _start_new_game() -> void:
 	queue_redraw()
 
 func _pick_spawn_tier(avoid_tier: int = -1) -> int:
+	# If player is clicking turns rapidly (<500ms after cooldown ready),
+	# strictly avoid spawning any tier already sitting in the top row of the pile.
+	if _spam_streak >= 1 and _monsters_container != null:
+		return _pick_anti_spam_tier(avoid_tier)
+
 	# 5 Starter Tiers (0..4) with anti-repetition & anti-consecutive logic
 	# Dewdrop (Tier 0), Pinko (Tier 1), Dozer (Tier 2), Tri-Sprout (Tier 3), Plumkin (Tier 4)
 	var base_weights: Array[float] = [30.0, 26.0, 22.0, 15.0, 7.0]
@@ -419,6 +435,54 @@ func _pick_spawn_tier(avoid_tier: int = -1) -> int:
 
 	return 0
 
+func _pick_anti_spam_tier(avoid_tier: int) -> int:
+	var monsters := _monsters_container.get_children()
+	var min_y: float = floor_y
+	var active_monsters: Array[Monster] = []
+	for child in monsters:
+		if child is Monster:
+			var m := child as Monster
+			if is_instance_valid(m) and not m.is_merging:
+				active_monsters.append(m)
+				if m.sim_pos.y - m.radius < min_y:
+					min_y = m.sim_pos.y - m.radius
+
+	# Top row = monsters whose center is within 210px of the highest monster on the board
+	var top_row_limit_y: float = min_y + 210.0
+	var top_row_counts: Array[int] = [0, 0, 0, 0, 0]
+	var total_counts: Array[int] = [0, 0, 0, 0, 0]
+	for m in active_monsters:
+		if m.tier >= 0 and m.tier <= MonsterData.MAX_SPAWN_TIER:
+			total_counts[m.tier] += 1
+			if m.sim_pos.y <= top_row_limit_y:
+				top_row_counts[m.tier] += 1
+
+	var best_tier: int = 4
+	var lowest_risk: float = 1e9
+
+	# Check largest starter tiers first (4 -> 0) so non-matching bulky monsters fill up to danger line
+	for t in range(MonsterData.MAX_SPAWN_TIER, -1, -1):
+		var risk: float = 0.0
+		if t == avoid_tier:
+			risk += 500.0
+		# Strictly penalize any tier already present in the top row
+		risk += float(top_row_counts[t]) * 100.0
+		# Also penalize tiers abundant anywhere on the board
+		risk += float(total_counts[t]) * 4.0
+
+		var t_r: float = MonsterData.TIER_RADII[t]
+		for m in active_monsters:
+			if m.tier == t and absf(m.sim_pos.x - dropper_x) < (m.radius + t_r) * 1.55:
+				risk += 30.0
+			elif m.tier == t + 1 and absf(m.sim_pos.x - dropper_x) < (m.radius + t_r) * 1.35:
+				risk += 2.0
+
+		if risk < lowest_risk:
+			lowest_risk = risk
+			best_tier = t
+
+	return best_tier
+
 func _clamp_dropper_x(raw_x: float) -> float:
 	var base_r: float = MonsterData.TIER_RADII[current_tier]
 	return clampf(raw_x, wall_left + base_r + 4.0, wall_right - base_r - 4.0)
@@ -435,6 +499,8 @@ func _input(event: InputEvent) -> void:
 		var sd := event as InputEventScreenDrag
 		if is_dragging and not is_game_over and not is_paused:
 			var cpos: Vector2 = get_canvas_transform().affine_inverse() * sd.position
+			if absf(cpos.x - _drag_start_x) >= 28.0:
+				_did_drag_this_drop = true
 			dropper_x = _clamp_dropper_x(cpos.x)
 			if absf(dropper_x - _last_tick_x) >= 58.0:
 				_last_tick_x = dropper_x
@@ -456,6 +522,8 @@ func _input(event: InputEvent) -> void:
 			return
 		if is_dragging and not is_game_over and not is_paused:
 			var cpos: Vector2 = get_canvas_transform().affine_inverse() * mm.position
+			if absf(cpos.x - _drag_start_x) >= 28.0:
+				_did_drag_this_drop = true
 			dropper_x = _clamp_dropper_x(cpos.x)
 
 func _handle_pointer_down(pos: Vector2) -> void:
@@ -510,6 +578,8 @@ func _handle_pointer_down(pos: Vector2) -> void:
 
 	# Drag monster left and right anywhere on screen
 	is_dragging = true
+	_drag_start_x = pos.x
+	_did_drag_this_drop = false
 	dropper_x = _clamp_dropper_x(pos.x)
 	print("[INPUT] Pointer Down at (%.1f, %.1f) -> Dropper set to X: %.1f" % [pos.x, pos.y, dropper_x])
 
@@ -531,11 +601,26 @@ func _drop_current_monster() -> void:
 		_sfx.play_drop(current_tier)
 	Input.vibrate_handheld(12)
 
+	# Fast click: within 1.0s after cooldown becomes ready (0.52s + 1.00s = 1.52s)
+	var is_fast_click: bool = (_time_since_last_drop < DROP_COOLDOWN_TIME + 1.00)
+	var is_unaimed: bool = (not _did_drag_this_drop and _time_since_last_drop < 1.65)
+	if is_fast_click or is_unaimed:
+		_spam_streak = mini(_spam_streak + 1, 10)
+	else:
+		_spam_streak = 0
+	_time_since_last_drop = 0.0
+	_did_drag_this_drop = false
+	# Single-drop cascade combos: starting a new drop resets the previous drop's combo chain
+	combo_count = 0
+	combo_timer = 0.0
+
 	var spawn_pos := Vector2(_clamp_dropper_x(dropper_x), drop_y)
 	print("[DROP] Dropped Tier %d (%s) at (%.1f, %.1f)" % [
 		current_tier, MonsterData.get_monster_name(current_tier, current_pack_idx), spawn_pos.x, spawn_pos.y
 	])
 	var m: Monster = _spawn_monster(current_tier, spawn_pos, false)
+	_last_dropped_monster = m
+	_drop_wait_elapsed = 0.0
 	m.sim_pos = spawn_pos
 	m.sim_vel = Vector2(0.0, 260.0)
 	m.sim_rot = 0.0
@@ -689,6 +774,8 @@ func _process(delta: float) -> void:
 		return
 
 	bg_time += delta
+	if not is_game_over:
+		_time_since_last_drop += delta
 
 	display_score = lerpf(display_score, float(score), minf(delta * 12.0, 1.0))
 	if absf(display_score - float(score)) < 0.5:
@@ -696,8 +783,17 @@ func _process(delta: float) -> void:
 
 	if not can_drop and not is_game_over:
 		drop_timer -= delta
-		if drop_timer <= 0.0:
+		_drop_wait_elapsed += delta
+		var settled := (
+			_last_dropped_monster == null
+			or not is_instance_valid(_last_dropped_monster)
+			or _last_dropped_monster.has_landed
+			or _last_dropped_monster.is_merging
+			or _drop_wait_elapsed >= 1.35
+		)
+		if drop_timer <= 0.0 and settled:
 			can_drop = true
+			_last_dropped_monster = null
 
 	if combo_timer > 0.0:
 		combo_timer = maxf(0.0, combo_timer - delta)
