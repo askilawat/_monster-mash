@@ -13,8 +13,15 @@ var _sfx: SoundFX
 var _mascots: Array[Dictionary] = []
 var _particles: Array[Dictionary] = []
 
+var _sb_play_shadow: StyleBoxFlat
+var _sb_play_face: StyleBoxFlat
+var _sb_play_gloss: StyleBoxFlat
+var _sb_dock: StyleBoxFlat
+var _sb_trophy: StyleBoxFlat
+
 func _ready() -> void:
 	get_tree().set_quit_on_go_back(true)
+	_init_styles()
 	_sfx = SoundFX.new()
 	_sfx.name = "SoundFX"
 	add_child(_sfx)
@@ -28,6 +35,7 @@ func _ready() -> void:
 			_sfx.muted = _is_muted
 
 	_refresh_mascots()
+	MonsterData.preload_pack_textures(_current_pack_idx)
 
 	# Ambient floating cosmic dust particles
 	for i in range(16):
@@ -48,6 +56,33 @@ func _ready() -> void:
 	print("[START SCREEN] Ready. High score loaded: %d | Pack: %d (%s)" % [
 		_best_score, _current_pack_idx, MonsterData.PACKS[_current_pack_idx]["name"]
 	])
+
+func _init_styles() -> void:
+	_sb_play_shadow = StyleBoxFlat.new()
+	_sb_play_shadow.bg_color = Color("#144d18")
+	_sb_play_shadow.set_corner_radius_all(32)
+
+	_sb_play_face = StyleBoxFlat.new()
+	_sb_play_face.bg_color = Color("#43a047")
+	_sb_play_face.border_color = Color("#b9f6ca")
+	_sb_play_face.set_border_width_all(4)
+	_sb_play_face.set_corner_radius_all(32)
+
+	_sb_play_gloss = StyleBoxFlat.new()
+	_sb_play_gloss.bg_color = Color(1.0, 1.0, 1.0, 0.18)
+	_sb_play_gloss.set_corner_radius_all(20)
+
+	_sb_dock = StyleBoxFlat.new()
+	_sb_dock.bg_color = Color(0.12, 0.07, 0.22, 0.80)
+	_sb_dock.border_color = Color(0.55, 0.38, 0.85, 0.35)
+	_sb_dock.set_border_width_all(2)
+	_sb_dock.set_corner_radius_all(32)
+
+	_sb_trophy = StyleBoxFlat.new()
+	_sb_trophy.bg_color = Color(0.12, 0.07, 0.24, 0.85)
+	_sb_trophy.border_color = Color("#ffca28")
+	_sb_trophy.set_border_width_all(2)
+	_sb_trophy.set_corner_radius_all(23)
 
 func _refresh_mascots() -> void:
 	_mascots.clear()
@@ -94,7 +129,8 @@ func _select_pack(new_idx: int) -> void:
 		cfg = ConfigFile.new()
 	cfg.set_value("stats", "pack_idx", _current_pack_idx)
 	cfg.save(SAVE_PATH)
-	_sfx.play_powerup()
+	if _sfx != null:
+		_sfx.play_powerup()
 	Input.vibrate_handheld(20)
 	for m in _mascots:
 		m["squash"] = Vector2(0.82, 1.25)
@@ -194,7 +230,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		var r: float = m.get("radius", 60.0)
 		if (click_pos - draw_pos).length() < r * 1.3:
 			m["squash"] = Vector2(1.38, 0.68)
-			_sfx.play_merge(m.get("tier", 0), 1)
+			if _sfx != null:
+				_sfx.play_merge(m.get("tier", 0), 1)
 			Input.vibrate_handheld(15)
 			queue_redraw()
 			return
@@ -354,25 +391,14 @@ func _draw_play_button(rect: Rect2, font: Font) -> void:
 	var btn := rect.grow((pulse - 1.0) * 45.0)
 
 	# 3D Depth Shadow
-	var sb_shadow := StyleBoxFlat.new()
-	sb_shadow.bg_color = Color("#144d18")
-	sb_shadow.set_corner_radius_all(32)
-	draw_style_box(sb_shadow, Rect2(btn.position.x, btn.position.y + 10.0, btn.size.x, btn.size.y))
+	draw_style_box(_sb_play_shadow, Rect2(btn.position.x, btn.position.y + 10.0, btn.size.x, btn.size.y))
 
 	# Main Face
-	var sb_face := StyleBoxFlat.new()
-	sb_face.bg_color = Color("#43a047")
-	sb_face.border_color = Color("#b9f6ca")
-	sb_face.set_border_width_all(4)
-	sb_face.set_corner_radius_all(32)
-	draw_style_box(sb_face, btn)
+	draw_style_box(_sb_play_face, btn)
 
 	# Specular Gloss Curve
-	var sb_gloss := StyleBoxFlat.new()
-	sb_gloss.bg_color = Color(1.0, 1.0, 1.0, 0.18)
-	sb_gloss.set_corner_radius_all(20)
 	var gloss_rect := Rect2(btn.position.x + 12.0, btn.position.y + 6.0, btn.size.x - 24.0, btn.size.y * 0.44)
-	draw_style_box(sb_gloss, gloss_rect)
+	draw_style_box(_sb_play_gloss, gloss_rect)
 
 	# Mathematical horizontal & vertical centering of [ ▶ PLAY ] compound lockup
 	var font_size: int = 42
@@ -425,12 +451,7 @@ func _draw_squad_dock(center_y: float, screen_w: float, font: Font) -> void:
 		draw_string(font, Vector2(0, label_y), pack_name, HORIZONTAL_ALIGNMENT_CENTER, screen_w, 16, pack_col.lerp(Color.WHITE, 0.3))
 
 	# Dock Background & Outer Border
-	var sb_dock := StyleBoxFlat.new()
-	sb_dock.bg_color = Color(0.12, 0.07, 0.22, 0.80)
-	sb_dock.border_color = Color(0.55, 0.38, 0.85, 0.35)
-	sb_dock.set_border_width_all(2)
-	sb_dock.set_corner_radius_all(32)
-	draw_style_box(sb_dock, dock_rect)
+	draw_style_box(_sb_dock, dock_rect)
 
 	# 3 Squad Tokens centered horizontally inside the dock
 	var spacing := 96.0
@@ -482,12 +503,7 @@ func _draw_trophy_badge(left_x: float, center_y: float, score: int, font: Font) 
 	var badge_h := 46.0
 	var rect := Rect2(left_x, center_y - badge_h * 0.5, badge_w, badge_h)
 
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.12, 0.07, 0.24, 0.85)
-	sb.border_color = Color("#ffca28")
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(23)
-	draw_style_box(sb, rect)
+	draw_style_box(_sb_trophy, rect)
 
 	# Content centered horizontally inside badge
 	var content_start_x := rect.position.x + (rect.size.x - total_content_w) * 0.5

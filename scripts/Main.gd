@@ -73,6 +73,21 @@ var _walls_body: StaticBody2D
 var _sfx: SoundFX
 var _monster_scene: PackedScene = preload("res://scenes/Monster.tscn")
 
+# Cached StyleBoxes (avoid per-frame allocations)
+var _sb_best: StyleBoxFlat
+var _sb_next: StyleBoxFlat
+var _sb_modal_shadow: StyleBoxFlat
+var _sb_go_card: StyleBoxFlat
+var _sb_go_btn_shadow: StyleBoxFlat
+var _sb_go_btn_top: StyleBoxFlat
+var _sb_go_home_top: StyleBoxFlat
+var _sb_pause_card: StyleBoxFlat
+var _sb_pause_res: StyleBoxFlat
+var _sb_pause_rst: StyleBoxFlat
+var _sb_pause_snd_on: StyleBoxFlat
+var _sb_pause_snd_off: StyleBoxFlat
+var _sb_pause_hm: StyleBoxFlat
+
 func _ready() -> void:
 	randomize()
 	get_tree().set_quit_on_go_back(false)
@@ -86,6 +101,8 @@ func _ready() -> void:
 	add_child(_sfx)
 
 	_load_save_data()
+	MonsterData.preload_pack_textures(current_pack_idx)
+	_init_styles()
 	_update_layout_metrics()
 	get_viewport().size_changed.connect(_on_viewport_size_changed)
 	_build_floor_and_walls()
@@ -111,6 +128,81 @@ func _ready() -> void:
 		_sfx.start_bgm()
 		_sfx.set_bgm_ducked(false)
 	print("[GAME] Main scene ready. Saved best score: %d" % best_score)
+
+func _init_styles() -> void:
+	_sb_best = StyleBoxFlat.new()
+	_sb_best.bg_color = Color("#22143b")
+	_sb_best.border_color = Color("#5e35b1")
+	_sb_best.set_border_width_all(2)
+	_sb_best.set_corner_radius_all(16)
+
+	_sb_next = StyleBoxFlat.new()
+	_sb_next.bg_color = Color("#22143b")
+	_sb_next.border_color = Color("#8e65f0")
+	_sb_next.set_border_width_all(2)
+	_sb_next.set_corner_radius_all(16)
+
+	_sb_modal_shadow = StyleBoxFlat.new()
+	_sb_modal_shadow.bg_color = Color("#090412")
+	_sb_modal_shadow.set_corner_radius_all(28)
+
+	_sb_go_card = StyleBoxFlat.new()
+	_sb_go_card.bg_color = Color("#261642")
+	_sb_go_card.border_color = Color("#ffca28")
+	_sb_go_card.set_border_width_all(4)
+	_sb_go_card.set_corner_radius_all(28)
+
+	_sb_go_btn_shadow = StyleBoxFlat.new()
+	_sb_go_btn_shadow.bg_color = Color("#1b5e20")
+	_sb_go_btn_shadow.set_corner_radius_all(22)
+
+	_sb_go_btn_top = StyleBoxFlat.new()
+	_sb_go_btn_top.bg_color = Color("#43a047")
+	_sb_go_btn_top.border_color = Color("#a5d6a7")
+	_sb_go_btn_top.set_border_width_all(3)
+	_sb_go_btn_top.set_corner_radius_all(22)
+
+	_sb_go_home_top = StyleBoxFlat.new()
+	_sb_go_home_top.bg_color = Color("#5e35b1")
+	_sb_go_home_top.border_color = Color("#b39ddb")
+	_sb_go_home_top.set_border_width_all(2)
+	_sb_go_home_top.set_corner_radius_all(18)
+
+	_sb_pause_card = StyleBoxFlat.new()
+	_sb_pause_card.bg_color = Color("#261642")
+	_sb_pause_card.border_color = Color("#8e65f0")
+	_sb_pause_card.set_border_width_all(4)
+	_sb_pause_card.set_corner_radius_all(28)
+
+	_sb_pause_res = StyleBoxFlat.new()
+	_sb_pause_res.bg_color = Color("#43a047")
+	_sb_pause_res.border_color = Color("#a5d6a7")
+	_sb_pause_res.set_border_width_all(3)
+	_sb_pause_res.set_corner_radius_all(22)
+
+	_sb_pause_rst = StyleBoxFlat.new()
+	_sb_pause_rst.bg_color = Color("#3949ab")
+	_sb_pause_rst.border_color = Color("#9fa8da")
+	_sb_pause_rst.set_border_width_all(2)
+	_sb_pause_rst.set_corner_radius_all(20)
+
+	_sb_pause_snd_on = StyleBoxFlat.new()
+	_sb_pause_snd_on.bg_color = Color("#2e1d52")
+	_sb_pause_snd_on.border_color = Color("#4dd0e1")
+	_sb_pause_snd_on.set_border_width_all(2)
+	_sb_pause_snd_on.set_corner_radius_all(20)
+
+	_sb_pause_snd_off = StyleBoxFlat.new()
+	_sb_pause_snd_off.bg_color = Color("#4a1c2e")
+	_sb_pause_snd_off.border_color = Color("#ef5350")
+	_sb_pause_snd_off.set_border_width_all(2)
+	_sb_pause_snd_off.set_corner_radius_all(20)
+
+	_sb_pause_hm = StyleBoxFlat.new()
+	_sb_pause_hm.bg_color = Color("#5e35b1")
+	_sb_pause_hm.border_color = Color("#b39ddb")
+	_sb_pause_hm.set_border_width_all(2)
+	_sb_pause_hm.set_corner_radius_all(20)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
@@ -435,7 +527,8 @@ func _handle_pointer_up(pos: Vector2) -> void:
 func _drop_current_monster() -> void:
 	can_drop = false
 	drop_timer = DROP_COOLDOWN_TIME
-	_sfx.play_drop(current_tier)
+	if _sfx != null:
+		_sfx.play_drop(current_tier)
 	Input.vibrate_handheld(12)
 
 	var spawn_pos := Vector2(_clamp_dropper_x(dropper_x), drop_y)
@@ -480,8 +573,8 @@ func _spawn_monster(tier: int, pos: Vector2, is_merged: bool) -> Monster:
 	return m
 
 func _on_monster_bounce(speed: float) -> void:
-	print("[PHYSICS] Monster bounce sound played (impact speed: %.1f)" % speed)
-	_sfx.play_bounce(speed)
+	if _sfx != null:
+		_sfx.play_bounce(speed)
 
 func _on_monster_merge_requested(monster_a: Monster, monster_b: Monster) -> void:
 	if is_game_over:
@@ -505,6 +598,8 @@ func _execute_merge(monster_a: Monster, monster_b: Monster) -> void:
 	if is_game_over:
 		return
 	if not is_instance_valid(monster_a) or not is_instance_valid(monster_b):
+		return
+	if monster_a.is_queued_for_deletion() or monster_b.is_queued_for_deletion():
 		return
 
 	var merged_tier: int = monster_a.tier
@@ -545,11 +640,13 @@ func _execute_merge(monster_a: Monster, monster_b: Monster) -> void:
 
 		if next_t > highest_tier_reached:
 			highest_tier_reached = next_t
-			_sfx.play_powerup()
+			if _sfx != null:
+				_sfx.play_powerup()
 
 		var col: Color = MonsterData.get_monster_color(next_t, current_pack_idx)
 		_spawn_merge_effect(clamped_pos, col, new_r, combo_bonus, combo_count)
-		_sfx.play_merge(next_t, combo_count)
+		if _sfx != null:
+			_sfx.play_merge(next_t, combo_count)
 		Input.vibrate_handheld(clampi(18 + next_t * 3 + combo_count * 4, 18, 60))
 		shake_strength = maxf(shake_strength, clampf(2.0 + float(next_t) * 0.85, 2.5, 11.0))
 	else:
@@ -559,7 +656,8 @@ func _execute_merge(monster_a: Monster, monster_b: Monster) -> void:
 		var boss_col: Color = MonsterData.get_monster_color(MonsterData.TIER_COUNT - 1, current_pack_idx)
 		var boss_r: float = MonsterData.TIER_RADII[MonsterData.TIER_COUNT - 1]
 		_spawn_merge_effect(mid_pos, boss_col, boss_r, combo_bonus, combo_count)
-		_sfx.play_mega_merge()
+		if _sfx != null:
+			_sfx.play_mega_merge()
 		Input.vibrate_handheld(65)
 		shake_strength = 16.0
 
@@ -588,7 +686,6 @@ func _process(delta: float) -> void:
 		_resume_input_cooldown = maxf(0.0, _resume_input_cooldown - delta)
 
 	if is_paused:
-		queue_redraw()
 		return
 
 	bg_time += delta
@@ -622,9 +719,10 @@ func _process(delta: float) -> void:
 
 	queue_redraw()
 
-func _physics_process(delta: float) -> void:
+func _physics_process(raw_delta: float) -> void:
 	if is_game_over or is_paused:
 		return
+	var delta := minf(raw_delta, 0.033)
 
 	var monsters: Array[Monster] = []
 	for child in _monsters_container.get_children():
@@ -695,18 +793,20 @@ func _physics_process(delta: float) -> void:
 					continue
 
 				var delta_pos := mb.sim_pos - ma.sim_pos
-				var dist := delta_pos.length()
 				var min_dist: float = ma.radius + mb.radius
 
-				# Same tier monsters: Trigger merge on touch
+				# Same tier monsters: Trigger merge on touch (squared-distance broadphase)
 				if ma.tier == mb.tier:
-					if dist <= min_dist + 0.8:
+					var merge_thr := min_dist + 0.8
+					if delta_pos.length_squared() <= merge_thr * merge_thr:
 						_on_monster_merge_requested(ma, mb)
 						break
 					continue
 
-				# Different tier monsters: STRICT ZERO-OVERLAP & DAMPED ROLL-AROUND SEPARATION
-				if dist < min_dist:
+				# Different tier monsters: Squared-distance broadphase skips sqrt for non-overlapping pairs
+				var dist_sq := delta_pos.length_squared()
+				if dist_sq < min_dist * min_dist:
+					var dist := sqrt(dist_sq)
 					var overlap: float = min_dist - dist
 					# Contact deadzone / slop: ignore sub-pixel micro overlaps to prevent chain vibration
 					if overlap <= 0.15:
@@ -830,8 +930,9 @@ func _trigger_game_over() -> void:
 	print("[GAME OVER] Triggered! Final Score: %d, Merges: %d, Highest Tier: %d (%s), Max Combo: x%d" % [
 		score, total_merges, highest_tier_reached, MonsterData.get_monster_name(highest_tier_reached, current_pack_idx), max_combo_reached
 	])
-	_sfx.play_game_over()
-	_sfx.set_bgm_ducked(true)
+	if _sfx != null:
+		_sfx.play_game_over()
+		_sfx.set_bgm_ducked(true)
 	Input.vibrate_handheld(60)
 	_save_best_score()
 	queue_redraw()
@@ -900,12 +1001,7 @@ func _draw() -> void:
 		var next_card_x: float = wall_right - card_w - pad_x
 
 		# Best Score Card (Top Left)
-		var sb_best := StyleBoxFlat.new()
-		sb_best.bg_color = Color("#22143b")
-		sb_best.border_color = Color("#5e35b1")
-		sb_best.set_border_width_all(2)
-		sb_best.set_corner_radius_all(16)
-		draw_style_box(sb_best, Rect2(best_card_x, card_y, card_w, card_h))
+		draw_style_box(_sb_best, Rect2(best_card_x, card_y, card_w, card_h))
 		draw_string(font_reg, Vector2(best_card_x, card_y + 22.0), "BEST", HORIZONTAL_ALIGNMENT_CENTER, card_w, 13, Color("#b39ddb"))
 		draw_string_outline(font_reg, Vector2(best_card_x, card_y + 64.0), str(best_score), HORIZONTAL_ALIGNMENT_CENTER, card_w, 24, 6, Color("#0d051a"))
 		draw_string(font_reg, Vector2(best_card_x, card_y + 64.0), str(best_score), HORIZONTAL_ALIGNMENT_CENTER, card_w, 24, Color("#4dd0e1"))
@@ -933,12 +1029,7 @@ func _draw() -> void:
 			draw_rect(Rect2(bar_x, c_y + 6.0, bar_w * combo_ratio, 5.0), Color("#ffab40"))
 
 		# NEXT Monster Preview Card (Top Right)
-		var sb_next := StyleBoxFlat.new()
-		sb_next.bg_color = Color("#22143b")
-		sb_next.border_color = Color("#8e65f0")
-		sb_next.set_border_width_all(2)
-		sb_next.set_corner_radius_all(16)
-		draw_style_box(sb_next, Rect2(next_card_x, card_y, card_w, card_h))
+		draw_style_box(_sb_next, Rect2(next_card_x, card_y, card_w, card_h))
 		draw_string(font_reg, Vector2(next_card_x, card_y + 22.0), "NEXT", HORIZONTAL_ALIGNMENT_CENTER, card_w, 13, Color("#ffd54f"))
 
 		# Draw Next Monster Icon inside Card (perfectly centered horizontally & vertically in preview slot)
@@ -1037,17 +1128,8 @@ func _draw_game_over_overlay() -> void:
 
 	var modal_y: float = (screen_h - 740.0) * 0.5
 	var modal := Rect2(84, modal_y, 552, 740)
-	var sb_shadow := StyleBoxFlat.new()
-	sb_shadow.bg_color = Color("#090412")
-	sb_shadow.set_corner_radius_all(28)
-	_overlay_node.draw_style_box(sb_shadow, Rect2(modal.position + Vector2(0, 10), modal.size))
-
-	var sb_card := StyleBoxFlat.new()
-	sb_card.bg_color = Color("#261642")
-	sb_card.border_color = Color("#ffca28")
-	sb_card.set_border_width_all(4)
-	sb_card.set_corner_radius_all(28)
-	_overlay_node.draw_style_box(sb_card, modal)
+	_overlay_node.draw_style_box(_sb_modal_shadow, Rect2(modal.position + Vector2(0, 10), modal.size))
+	_overlay_node.draw_style_box(_sb_go_card, modal)
 
 	if font_reg != null:
 		_overlay_node.draw_string_outline(font_reg, Vector2(modal.position.x, modal.position.y + 74), "GAME OVER", HORIZONTAL_ALIGNMENT_CENTER, modal.size.x, 42, 10, Color("#0d051a"))
@@ -1080,17 +1162,8 @@ func _draw_game_over_overlay() -> void:
 		_overlay_node.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	# Play Again Button
-	var btn_shadow := StyleBoxFlat.new()
-	btn_shadow.bg_color = Color("#1b5e20")
-	btn_shadow.set_corner_radius_all(22)
-	_overlay_node.draw_style_box(btn_shadow, Rect2(_rect_btn_play_again.position + Vector2(0, 6), _rect_btn_play_again.size))
-
-	var btn_top := StyleBoxFlat.new()
-	btn_top.bg_color = Color("#43a047")
-	btn_top.border_color = Color("#a5d6a7")
-	btn_top.set_border_width_all(3)
-	btn_top.set_corner_radius_all(22)
-	_overlay_node.draw_style_box(btn_top, _rect_btn_play_again)
+	_overlay_node.draw_style_box(_sb_go_btn_shadow, Rect2(_rect_btn_play_again.position + Vector2(0, 6), _rect_btn_play_again.size))
+	_overlay_node.draw_style_box(_sb_go_btn_top, _rect_btn_play_again)
 
 	if font_reg != null:
 		var ty := _rect_btn_play_again.position.y + _rect_btn_play_again.size.y * 0.5 + 10.0
@@ -1098,12 +1171,7 @@ func _draw_game_over_overlay() -> void:
 		_overlay_node.draw_string(font_reg, Vector2(_rect_btn_play_again.position.x, ty), "PLAY AGAIN", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_play_again.size.x, 26, Color.WHITE)
 
 	# Home Button
-	var home_top := StyleBoxFlat.new()
-	home_top.bg_color = Color("#5e35b1")
-	home_top.border_color = Color("#b39ddb")
-	home_top.set_border_width_all(2)
-	home_top.set_corner_radius_all(18)
-	_overlay_node.draw_style_box(home_top, _rect_btn_home)
+	_overlay_node.draw_style_box(_sb_go_home_top, _rect_btn_home)
 
 	if font_reg != null:
 		var hy := _rect_btn_home.position.y + _rect_btn_home.size.y * 0.5 + 8.0
@@ -1116,53 +1184,29 @@ func _draw_pause_overlay() -> void:
 
 	var modal_y: float = (screen_h - 520.0) * 0.5
 	var modal := Rect2((screen_w - 512.0) * 0.5, modal_y, 512, 520)
-	var sb_shadow := StyleBoxFlat.new()
-	sb_shadow.bg_color = Color("#090412")
-	sb_shadow.set_corner_radius_all(28)
-	_overlay_node.draw_style_box(sb_shadow, Rect2(modal.position + Vector2(0, 10), modal.size))
-
-	var sb_card := StyleBoxFlat.new()
-	sb_card.bg_color = Color("#261642")
-	sb_card.border_color = Color("#8e65f0")
-	sb_card.set_border_width_all(4)
-	sb_card.set_corner_radius_all(28)
-	_overlay_node.draw_style_box(sb_card, modal)
+	_overlay_node.draw_style_box(_sb_modal_shadow, Rect2(modal.position + Vector2(0, 10), modal.size))
+	_overlay_node.draw_style_box(_sb_pause_card, modal)
 
 	if font_reg != null:
 		_overlay_node.draw_string_outline(font_reg, Vector2(modal.position.x, modal.position.y + 76.0), "PAUSED", HORIZONTAL_ALIGNMENT_CENTER, modal.size.x, 40, 10, Color("#0d051a"))
 		_overlay_node.draw_string(font_reg, Vector2(modal.position.x, modal.position.y + 76.0), "PAUSED", HORIZONTAL_ALIGNMENT_CENTER, modal.size.x, 40, Color("#ffdf5d"))
 
 	# Resume Button
-	var sb_res := StyleBoxFlat.new()
-	sb_res.bg_color = Color("#43a047")
-	sb_res.border_color = Color("#a5d6a7")
-	sb_res.set_border_width_all(3)
-	sb_res.set_corner_radius_all(22)
-	_overlay_node.draw_style_box(sb_res, _rect_btn_pause_resume)
+	_overlay_node.draw_style_box(_sb_pause_res, _rect_btn_pause_resume)
 	if font_reg != null:
 		var ry := _rect_btn_pause_resume.position.y + _rect_btn_pause_resume.size.y * 0.5 + 9.0
 		_overlay_node.draw_string_outline(font_reg, Vector2(_rect_btn_pause_resume.position.x, ry), "RESUME", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_pause_resume.size.x, 26, 7, Color("#0a290d"))
 		_overlay_node.draw_string(font_reg, Vector2(_rect_btn_pause_resume.position.x, ry), "RESUME", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_pause_resume.size.x, 26, Color.WHITE)
 
 	# Restart Button
-	var sb_rst := StyleBoxFlat.new()
-	sb_rst.bg_color = Color("#3949ab")
-	sb_rst.border_color = Color("#9fa8da")
-	sb_rst.set_border_width_all(2)
-	sb_rst.set_corner_radius_all(20)
-	_overlay_node.draw_style_box(sb_rst, _rect_btn_pause_restart)
+	_overlay_node.draw_style_box(_sb_pause_rst, _rect_btn_pause_restart)
 	if font_reg != null:
 		var sy := _rect_btn_pause_restart.position.y + _rect_btn_pause_restart.size.y * 0.5 + 8.0
 		_overlay_node.draw_string_outline(font_reg, Vector2(_rect_btn_pause_restart.position.x, sy), "RESTART", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_pause_restart.size.x, 22, 6, Color("#0d051a"))
 		_overlay_node.draw_string(font_reg, Vector2(_rect_btn_pause_restart.position.x, sy), "RESTART", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_pause_restart.size.x, 22, Color.WHITE)
 
 	# Sound Toggle Button
-	var sb_snd := StyleBoxFlat.new()
-	sb_snd.bg_color = Color("#2e1d52") if not is_muted else Color("#4a1c2e")
-	sb_snd.border_color = Color("#4dd0e1") if not is_muted else Color("#ef5350")
-	sb_snd.set_border_width_all(2)
-	sb_snd.set_corner_radius_all(20)
-	_overlay_node.draw_style_box(sb_snd, _rect_btn_pause_sound)
+	_overlay_node.draw_style_box(_sb_pause_snd_on if not is_muted else _sb_pause_snd_off, _rect_btn_pause_sound)
 	if font_reg != null:
 		var snd_lbl := "SOUND: ON" if not is_muted else "SOUND: OFF"
 		var snd_col := Color("#e0f7fa") if not is_muted else Color("#ffcdd2")
@@ -1171,12 +1215,7 @@ func _draw_pause_overlay() -> void:
 		_overlay_node.draw_string(font_reg, Vector2(_rect_btn_pause_sound.position.x, ny), snd_lbl, HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_pause_sound.size.x, 22, snd_col)
 
 	# Home Button
-	var sb_hm := StyleBoxFlat.new()
-	sb_hm.bg_color = Color("#5e35b1")
-	sb_hm.border_color = Color("#b39ddb")
-	sb_hm.set_border_width_all(2)
-	sb_hm.set_corner_radius_all(20)
-	_overlay_node.draw_style_box(sb_hm, _rect_btn_pause_home)
+	_overlay_node.draw_style_box(_sb_pause_hm, _rect_btn_pause_home)
 	if font_reg != null:
 		var hy := _rect_btn_pause_home.position.y + _rect_btn_pause_home.size.y * 0.5 + 8.0
 		_overlay_node.draw_string_outline(font_reg, Vector2(_rect_btn_pause_home.position.x, hy), "HOME", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_pause_home.size.x, 22, 6, Color("#120824"))

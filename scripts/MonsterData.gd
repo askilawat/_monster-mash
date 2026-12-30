@@ -117,8 +117,31 @@ const PNG_METRICS: Dictionary = {
 }
 
 static var _texture_cache: Dictionary = {}
+static var _tier_shape_cache: Array[CircleShape2D] = []
+static var _shared_phys_mat: PhysicsMaterial = null
 static var _font_regular: Font = null
 static var _font_italic: Font = null
+
+static func preload_pack_textures(pack_idx: int = 0) -> void:
+	var p: Dictionary = PACKS[clampi(pack_idx, 0, PACKS.size() - 1)]
+	var ids: Array = p["ids"]
+	for id in ids:
+		get_texture(int(id))
+
+static func get_tier_shape(tier: int) -> CircleShape2D:
+	if _tier_shape_cache.is_empty():
+		for t in range(TIER_COUNT):
+			var c := CircleShape2D.new()
+			c.radius = TIER_RADII[t]
+			_tier_shape_cache.append(c)
+	return _tier_shape_cache[clampi(tier, 0, _tier_shape_cache.size() - 1)]
+
+static func get_monster_physics_material() -> PhysicsMaterial:
+	if _shared_phys_mat == null:
+		_shared_phys_mat = PhysicsMaterial.new()
+		_shared_phys_mat.bounce = 0.12
+		_shared_phys_mat.friction = 0.65
+	return _shared_phys_mat
 
 static func get_monster_id(tier: int, pack_idx: int = 0) -> int:
 	var p: Dictionary = PACKS[ clampi(pack_idx, 0, PACKS.size() - 1) ]

@@ -21,6 +21,7 @@ var _collision_shape: CollisionShape2D
 var _base_sprite_scale: Vector2 = Vector2.ONE
 var _bounce_cooldown: float = 0.0
 var _wobble_phase: float = 0.0
+var _scale_tween: Tween = null
 
 func _ready() -> void:
 	if get_tree() != null and get_tree().current_scene == self:
@@ -34,10 +35,7 @@ func _ready() -> void:
 	sleeping = false
 	freeze = false
 
-	var mat := PhysicsMaterial.new()
-	mat.bounce = 0.12
-	mat.friction = 0.65
-	physics_material_override = mat
+	physics_material_override = MonsterData.get_monster_physics_material()
 	gravity_scale = 1.25
 	linear_damp = 0.15
 	angular_damp = 8.0
@@ -62,7 +60,6 @@ func _ready() -> void:
 
 	body_entered.connect(_on_body_entered)
 	_apply_tier_config()
-	print("[MONSTER #%d] Node ready in scene tree" % get_instance_id())
 
 func setup_monster(new_tier: int, new_pack_idx: int, is_merged_spawn: bool = false) -> void:
 	tier = clampi(new_tier, 0, MonsterData.TIER_COUNT - 1)
@@ -72,9 +69,6 @@ func setup_monster(new_tier: int, new_pack_idx: int, is_merged_spawn: bool = fal
 	freeze = false
 	sim_pos = position
 	_apply_tier_config()
-	print("[MONSTER #%d] Configured -> Tier %d (%s), Radius: %.1f, Mass: %.1f, MergedSpawn: %s" % [
-		get_instance_id(), tier, MonsterData.get_monster_name(tier, pack_idx), radius, mass, str(is_merged_spawn)
-	])
 	if is_merged_spawn:
 		has_landed = true
 		play_pop_animation(true)
@@ -100,9 +94,7 @@ func _apply_tier_config() -> void:
 			_collision_shape.name = "CollisionShape2D"
 			add_child(_collision_shape)
 
-	var circle := CircleShape2D.new()
-	circle.radius = radius
-	_collision_shape.shape = circle
+	_collision_shape.shape = MonsterData.get_tier_shape(tier)
 
 	if _visual_root == null:
 		_visual_root = get_node_or_null("VisualRoot") as Node2D
@@ -129,23 +121,27 @@ func _apply_tier_config() -> void:
 func play_pop_animation(is_merge: bool) -> void:
 	if _visual_root == null:
 		return
-	var tw := create_tween()
+	if _scale_tween != null and _scale_tween.is_valid():
+		_scale_tween.kill()
+	_scale_tween = create_tween()
 	if is_merge:
 		_visual_root.scale = Vector2(0.25, 0.25)
-		tw.tween_property(_visual_root, "scale", Vector2(1.22, 0.84), 0.09).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-		tw.tween_property(_visual_root, "scale", Vector2(0.92, 1.08), 0.08).set_trans(Tween.TRANS_SINE)
-		tw.tween_property(_visual_root, "scale", Vector2.ONE, 0.10).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+		_scale_tween.tween_property(_visual_root, "scale", Vector2(1.22, 0.84), 0.09).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		_scale_tween.tween_property(_visual_root, "scale", Vector2(0.92, 1.08), 0.08).set_trans(Tween.TRANS_SINE)
+		_scale_tween.tween_property(_visual_root, "scale", Vector2.ONE, 0.10).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
 	else:
 		_visual_root.scale = Vector2(0.85, 1.15)
-		tw.tween_property(_visual_root, "scale", Vector2.ONE, 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		_scale_tween.tween_property(_visual_root, "scale", Vector2.ONE, 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 func play_impact_squash(intensity: float) -> void:
 	if _visual_root == null or is_merging:
 		return
+	if _scale_tween != null and _scale_tween.is_valid():
+		_scale_tween.kill()
 	var amt := clampf(intensity / 650.0, 0.04, 0.16)
-	var tw := create_tween()
-	tw.tween_property(_visual_root, "scale", Vector2(1.0 + amt, 1.0 - amt * 0.85), 0.05)
-	tw.tween_property(_visual_root, "scale", Vector2.ONE, 0.12).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_scale_tween = create_tween()
+	_scale_tween.tween_property(_visual_root, "scale", Vector2(1.0 + amt, 1.0 - amt * 0.85), 0.05)
+	_scale_tween.tween_property(_visual_root, "scale", Vector2.ONE, 0.12).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
 var sim_pos: Vector2 = Vector2.ZERO
 var sim_vel: Vector2 = Vector2.ZERO
@@ -159,17 +155,10 @@ func _integrate_forces(state: PhysicsDirectBodyState2D) -> void:
 	state.angular_velocity = 0.0
 	state.sleeping = false
 
-var _debug_tick: int = 0
-
 func _physics_process(delta: float) -> void:
 	if is_merging:
 		return
 	life_time += delta
-	_debug_tick += 1
-	if not has_landed and (_debug_tick <= 4 or _debug_tick % 20 == 0):
-		print("[MONSTER #%d Y-TRACK] tick=%d | Y=%.1f | Vy=%.1f | Rot=%.1f°" % [
-			get_instance_id(), _debug_tick, global_position.y, linear_velocity.y, rad_to_deg(rotation)
-		])
 	if _bounce_cooldown > 0.0:
 		_bounce_cooldown -= delta
 
@@ -183,9 +172,6 @@ func _physics_process(delta: float) -> void:
 				return
 		elif not has_landed and life_time > 0.08:
 			has_landed = true
-			print("[PHYSICS LANDED] Monster #%d (Tier %d) landed on surface: %s at Y=%.1f" % [
-				get_instance_id(), tier, b.name, global_position.y
-			])
 
 	if danger_time > 0.0:
 		queue_redraw()
@@ -198,18 +184,12 @@ func _on_body_entered(body: Node) -> void:
 		var other := body as Monster
 		has_landed = true
 		other.has_landed = true
-		print("[PHYSICS CONTACT] Monster #%d (Tier %d) hit Monster #%d (Tier %d)" % [
-			get_instance_id(), tier, other.get_instance_id(), other.tier
-		])
 		if not other.is_merging and other.tier == tier and other != self:
 			merge_requested.emit(self, other)
 			return
 	else:
 		if not has_landed:
 			has_landed = true
-			print("[PHYSICS LANDED] Monster #%d (Tier %d) landed on surface: %s" % [
-				get_instance_id(), tier, body.name
-			])
 
 	var spd := linear_velocity.length()
 	if not was_already_landed:
