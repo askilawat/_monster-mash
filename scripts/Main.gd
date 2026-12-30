@@ -48,16 +48,20 @@ var is_game_over: bool = false
 var is_paused: bool = false
 var is_muted: bool = false
 var _resume_input_cooldown: float = 0.0
+var _celebrated_best: bool = false
+var _last_tick_x: float = 360.0
 
 # Screen Shake & Visual Polish
 var shake_strength: float = 0.0
 var bg_time: float = 0.0
 
 # HUD & Modal Buttons
+var _rect_btn_hud_sound := Rect2(190.0, 39.0, 48.0, 48.0)
 var _rect_btn_hud_pause := Rect2(482.0, 39.0, 48.0, 48.0)
-var _rect_btn_pause_resume := Rect2(180.0, 520.0, 360.0, 84.0)
-var _rect_btn_pause_restart := Rect2(180.0, 624.0, 360.0, 80.0)
-var _rect_btn_pause_home := Rect2(220.0, 724.0, 280.0, 70.0)
+var _rect_btn_pause_resume := Rect2(180.0, 500.0, 360.0, 76.0)
+var _rect_btn_pause_restart := Rect2(180.0, 592.0, 360.0, 76.0)
+var _rect_btn_pause_sound := Rect2(180.0, 684.0, 360.0, 76.0)
+var _rect_btn_pause_home := Rect2(180.0, 776.0, 360.0, 76.0)
 var _rect_btn_play_again := Rect2(180.0, 770.0, 360.0, 86.0)
 var _rect_btn_home := Rect2(230.0, 876.0, 260.0, 68.0)
 
@@ -103,6 +107,9 @@ func _ready() -> void:
 	add_child(_overlay_node)
 
 	_start_new_game()
+	if _sfx != null:
+		_sfx.start_bgm()
+		_sfx.set_bgm_ducked(false)
 	print("[GAME] Main scene ready. Saved best score: %d" % best_score)
 
 func _notification(what: int) -> void:
@@ -125,7 +132,8 @@ func _toggle_pause() -> void:
 	if not is_paused:
 		_resume_input_cooldown = 0.25
 	if _sfx != null:
-		_sfx.play_click()
+		_sfx.play_pause(is_paused)
+		_sfx.set_bgm_ducked(is_paused)
 	queue_redraw()
 
 func _go_home() -> void:
@@ -221,17 +229,22 @@ func _update_layout_metrics() -> void:
 	_rect_btn_home = Rect2(230.0, modal_y + 636.0, 260.0, 68.0)
 
 	var hud_btn_y: float = hud_top_y + 43.0 - 24.0
+	_rect_btn_hud_sound = Rect2(214.0 - 24.0, hud_btn_y, 48.0, 48.0)
 	_rect_btn_hud_pause = Rect2((screen_w - 214.0) - 24.0, hud_btn_y, 48.0, 48.0)
 
-	var p_modal_y: float = (screen_h - 460.0) * 0.5
+	var p_modal_y: float = (screen_h - 520.0) * 0.5
 	var p_btn_x: float = (screen_w - 360.0) * 0.5
-	_rect_btn_pause_resume = Rect2(p_btn_x, p_modal_y + 130.0, 360.0, 82.0)
-	_rect_btn_pause_restart = Rect2(p_btn_x, p_modal_y + 230.0, 360.0, 82.0)
-	_rect_btn_pause_home = Rect2(p_btn_x, p_modal_y + 330.0, 360.0, 82.0)
+	_rect_btn_pause_resume = Rect2(p_btn_x, p_modal_y + 116.0, 360.0, 76.0)
+	_rect_btn_pause_restart = Rect2(p_btn_x, p_modal_y + 208.0, 360.0, 76.0)
+	_rect_btn_pause_sound = Rect2(p_btn_x, p_modal_y + 300.0, 360.0, 76.0)
+	_rect_btn_pause_home = Rect2(p_btn_x, p_modal_y + 392.0, 360.0, 76.0)
 
 func _start_new_game() -> void:
 	is_game_over = false
 	is_paused = false
+	_celebrated_best = false
+	if _sfx != null:
+		_sfx.set_bgm_ducked(false)
 	score = 0
 	display_score = 0.0
 	is_new_best = false
@@ -252,7 +265,8 @@ func _start_new_game() -> void:
 	_spawn_history.append(current_tier)
 	next_tier = _pick_spawn_tier(current_tier)
 	_spawn_history.append(next_tier)
-	dropper_x = VIEW_W * 0.5
+	dropper_x = screen_w * 0.5
+	_last_tick_x = dropper_x
 	can_drop = true
 	drop_timer = 0.0
 	is_dragging = false
@@ -330,6 +344,10 @@ func _input(event: InputEvent) -> void:
 		if is_dragging and not is_game_over and not is_paused:
 			var cpos: Vector2 = get_canvas_transform().affine_inverse() * sd.position
 			dropper_x = _clamp_dropper_x(cpos.x)
+			if absf(dropper_x - _last_tick_x) >= 58.0:
+				_last_tick_x = dropper_x
+				if _sfx != null:
+					_sfx.play_drag_tick()
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.device == -1:
@@ -367,11 +385,31 @@ func _handle_pointer_down(pos: Vector2) -> void:
 			_sfx.play_click()
 			_resume_input_cooldown = 0.25
 			_start_new_game()
+		elif _rect_btn_pause_sound.has_point(pos):
+			is_muted = not is_muted
+			if _sfx != null:
+				_sfx.muted = is_muted
+				if not is_muted:
+					_sfx.play_click()
+			_save_best_score()
+			queue_redraw()
 		elif _rect_btn_pause_home.has_point(pos):
 			_go_home()
 		return
 
 	if _resume_input_cooldown > 0.0:
+		return
+
+	if _rect_btn_hud_sound.grow(8.0).has_point(pos):
+		is_muted = not is_muted
+		_resume_input_cooldown = 0.20
+		is_dragging = false
+		if _sfx != null:
+			_sfx.muted = is_muted
+			if not is_muted:
+				_sfx.play_click()
+		_save_best_score()
+		queue_redraw()
 		return
 
 	if _rect_btn_hud_pause.grow(8.0).has_point(pos):
@@ -397,7 +435,8 @@ func _handle_pointer_up(pos: Vector2) -> void:
 func _drop_current_monster() -> void:
 	can_drop = false
 	drop_timer = DROP_COOLDOWN_TIME
-	_sfx.play_drop()
+	_sfx.play_drop(current_tier)
+	Input.vibrate_handheld(12)
 
 	var spawn_pos := Vector2(_clamp_dropper_x(dropper_x), drop_y)
 	print("[DROP] Dropped Tier %d (%s) at (%.1f, %.1f)" % [
@@ -506,10 +545,12 @@ func _execute_merge(monster_a: Monster, monster_b: Monster) -> void:
 
 		if next_t > highest_tier_reached:
 			highest_tier_reached = next_t
+			_sfx.play_powerup()
 
 		var col: Color = MonsterData.get_monster_color(next_t, current_pack_idx)
 		_spawn_merge_effect(clamped_pos, col, new_r, combo_bonus, combo_count)
 		_sfx.play_merge(next_t, combo_count)
+		Input.vibrate_handheld(clampi(18 + next_t * 3 + combo_count * 4, 18, 60))
 		shake_strength = maxf(shake_strength, clampf(2.0 + float(next_t) * 0.85, 2.5, 11.0))
 	else:
 		print("[MEGA MERGE] MAXIMUM TIER %d EVOLVED! Boss points: +%d, Combo: x%d" % [
@@ -519,6 +560,7 @@ func _execute_merge(monster_a: Monster, monster_b: Monster) -> void:
 		var boss_r: float = MonsterData.TIER_RADII[MonsterData.TIER_COUNT - 1]
 		_spawn_merge_effect(mid_pos, boss_col, boss_r, combo_bonus, combo_count)
 		_sfx.play_mega_merge()
+		Input.vibrate_handheld(65)
 		shake_strength = 16.0
 
 func _spawn_merge_effect(pos: Vector2, col: Color, radius: float, points: int, combo: int) -> void:
@@ -527,11 +569,17 @@ func _spawn_merge_effect(pos: Vector2, col: Color, radius: float, points: int, c
 	fx.setup(pos, col, radius, points, combo)
 
 func _add_score(points: int) -> void:
+	var prev_best := best_score
 	score += points
 	print("[SCORE] +%d pts -> Current Score: %d (Best: %d)" % [points, score, best_score])
 	if score > best_score:
 		best_score = score
 		is_new_best = true
+		if not _celebrated_best and prev_best > 0:
+			_celebrated_best = true
+			if _sfx != null:
+				_sfx.play_new_best()
+			Input.vibrate_handheld(35)
 		_save_best_score()
 		print("[SCORE] *** NEW HIGH SCORE: %d ***" % best_score)
 
@@ -783,6 +831,8 @@ func _trigger_game_over() -> void:
 		score, total_merges, highest_tier_reached, MonsterData.get_monster_name(highest_tier_reached, current_pack_idx), max_combo_reached
 	])
 	_sfx.play_game_over()
+	_sfx.set_bgm_ducked(true)
+	Input.vibrate_handheld(60)
 	_save_best_score()
 	queue_redraw()
 
@@ -869,6 +919,19 @@ func _draw() -> void:
 		draw_string_outline(font_reg, Vector2(0, val_score_y), score_str, HORIZONTAL_ALIGNMENT_CENTER, screen_w, 44, 7, Color("#0d051a"))
 		draw_string(font_reg, Vector2(0, val_score_y), score_str, HORIZONTAL_ALIGNMENT_CENTER, screen_w, 44, Color("#ffdf5d"))
 
+		# Live Combo Badge & Timer Bar below Score
+		if combo_count >= 2 and combo_timer > 0.0:
+			var combo_ratio := clampf(combo_timer / COMBO_WINDOW_TIME, 0.0, 1.0)
+			var pulse := 1.0 + 0.06 * sin(bg_time * 16.0)
+			var c_text := "COMBO x%d!" % combo_count
+			var c_y := card_y + 108.0
+			draw_string_outline(font_reg, Vector2(0, c_y), c_text, HORIZONTAL_ALIGNMENT_CENTER, screen_w, int(17 * pulse), 5, Color("#1a0612"))
+			draw_string(font_reg, Vector2(0, c_y), c_text, HORIZONTAL_ALIGNMENT_CENTER, screen_w, int(17 * pulse), Color("#ff7043"))
+			var bar_w := 120.0
+			var bar_x := (screen_w - bar_w) * 0.5
+			draw_rect(Rect2(bar_x, c_y + 6.0, bar_w, 5.0), Color(0.1, 0.04, 0.18, 0.7))
+			draw_rect(Rect2(bar_x, c_y + 6.0, bar_w * combo_ratio, 5.0), Color("#ffab40"))
+
 		# NEXT Monster Preview Card (Top Right)
 		var sb_next := StyleBoxFlat.new()
 		sb_next.bg_color = Color("#22143b")
@@ -891,6 +954,27 @@ func _draw() -> void:
 			draw_set_transform(center_next + off_next, 0.0, sc_next)
 			draw_texture(next_tex, -next_tex.get_size() * 0.5)
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+		# HUD Sound On/Off Button (Left of Score)
+		var snd_c := _rect_btn_hud_sound.get_center()
+		draw_circle(snd_c, 22.0, Color("#22143b"))
+		draw_arc(snd_c, 22.0, 0.0, TAU, 28, Color("#5e35b1") if not is_muted else Color("#ef5350"), 2.0, true)
+		var spk_col := Color("#b39ddb")
+		var ox := snd_c.x - (3.0 if not is_muted else 0.0)
+		var oy := snd_c.y
+		draw_rect(Rect2(ox - 6.0, oy - 5.0, 5.0, 10.0), spk_col)
+		var cone := PackedVector2Array([
+			Vector2(ox - 1.0, oy - 5.0),
+			Vector2(ox + 5.0, oy - 10.0),
+			Vector2(ox + 5.0, oy + 10.0),
+			Vector2(ox - 1.0, oy + 5.0)
+		])
+		draw_colored_polygon(cone, spk_col)
+		if not is_muted:
+			draw_arc(Vector2(ox + 4.0, oy), 6.0, -0.65, 0.65, 8, spk_col, 2.2)
+			draw_arc(Vector2(ox + 4.0, oy), 11.0, -0.65, 0.65, 8, spk_col, 2.2)
+		else:
+			draw_line(snd_c + Vector2(-11.0, -11.0), snd_c + Vector2(11.0, 11.0), Color("#ef5350"), 2.8)
 
 		# HUD Pause Button (Right of Score)
 		var pause_c := _rect_btn_hud_pause.get_center()
@@ -926,13 +1010,15 @@ func _draw_top_monster() -> void:
 			draw_circle(Vector2(dx, step_y), 3.0, Color(col.r, col.g, col.b, 0.45 if is_dragging else 0.25))
 			step_y += 22.0
 
-		# Monster ready to drop at top position (no visible collision circle)
+		# Monster ready to drop at top position (gentle breathing + bobbing)
 		var tex: Texture2D = MonsterData.get_texture(mid)
 		if tex != null:
 			var tf: Dictionary = MonsterData.get_sprite_transform_for_radius(mid, base_r)
-			var sc: Vector2 = tf["scale"]
+			var breath := 1.0 + 0.035 * sin(bg_time * 4.5)
+			var bob_y := sin(bg_time * 3.5) * 3.0
+			var sc: Vector2 = tf["scale"] * breath
 			var off: Vector2 = tf["offset"]
-			draw_set_transform(Vector2(dx, drop_y) + off, 0.0, sc)
+			draw_set_transform(Vector2(dx, drop_y + bob_y) + off, 0.0, sc)
 			draw_texture(tex, -tex.get_size() * 0.5)
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
@@ -1028,8 +1114,8 @@ func _draw_pause_overlay() -> void:
 	var font_reg: Font = MonsterData.get_font(false)
 	_overlay_node.draw_rect(Rect2(-100, -100, screen_w + 200, screen_h + 200), Color(0.05, 0.02, 0.11, 0.80))
 
-	var modal_y: float = (screen_h - 460.0) * 0.5
-	var modal := Rect2((screen_w - 512.0) * 0.5, modal_y, 512, 460)
+	var modal_y: float = (screen_h - 520.0) * 0.5
+	var modal := Rect2((screen_w - 512.0) * 0.5, modal_y, 512, 520)
 	var sb_shadow := StyleBoxFlat.new()
 	sb_shadow.bg_color = Color("#090412")
 	sb_shadow.set_corner_radius_all(28)
@@ -1069,6 +1155,20 @@ func _draw_pause_overlay() -> void:
 		var sy := _rect_btn_pause_restart.position.y + _rect_btn_pause_restart.size.y * 0.5 + 8.0
 		_overlay_node.draw_string_outline(font_reg, Vector2(_rect_btn_pause_restart.position.x, sy), "RESTART", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_pause_restart.size.x, 22, 6, Color("#0d051a"))
 		_overlay_node.draw_string(font_reg, Vector2(_rect_btn_pause_restart.position.x, sy), "RESTART", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_pause_restart.size.x, 22, Color.WHITE)
+
+	# Sound Toggle Button
+	var sb_snd := StyleBoxFlat.new()
+	sb_snd.bg_color = Color("#2e1d52") if not is_muted else Color("#4a1c2e")
+	sb_snd.border_color = Color("#4dd0e1") if not is_muted else Color("#ef5350")
+	sb_snd.set_border_width_all(2)
+	sb_snd.set_corner_radius_all(20)
+	_overlay_node.draw_style_box(sb_snd, _rect_btn_pause_sound)
+	if font_reg != null:
+		var snd_lbl := "SOUND: ON" if not is_muted else "SOUND: OFF"
+		var snd_col := Color("#e0f7fa") if not is_muted else Color("#ffcdd2")
+		var ny := _rect_btn_pause_sound.position.y + _rect_btn_pause_sound.size.y * 0.5 + 8.0
+		_overlay_node.draw_string_outline(font_reg, Vector2(_rect_btn_pause_sound.position.x, ny), snd_lbl, HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_pause_sound.size.x, 22, 6, Color("#0d051a"))
+		_overlay_node.draw_string(font_reg, Vector2(_rect_btn_pause_sound.position.x, ny), snd_lbl, HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_pause_sound.size.x, 22, snd_col)
 
 	# Home Button
 	var sb_hm := StyleBoxFlat.new()

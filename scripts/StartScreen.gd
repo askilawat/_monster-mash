@@ -40,6 +40,11 @@ func _ready() -> void:
 			"phase": randf() * TAU
 		})
 
+	if _sfx != null:
+		_sfx.muted = _is_muted
+		_sfx.start_bgm()
+		_sfx.set_bgm_ducked(true)
+
 	print("[START SCREEN] Ready. High score loaded: %d | Pack: %d (%s)" % [
 		_best_score, _current_pack_idx, MonsterData.PACKS[_current_pack_idx]["name"]
 	])
@@ -89,7 +94,8 @@ func _select_pack(new_idx: int) -> void:
 		cfg = ConfigFile.new()
 	cfg.set_value("stats", "pack_idx", _current_pack_idx)
 	cfg.save(SAVE_PATH)
-	_sfx.play_click()
+	_sfx.play_powerup()
+	Input.vibrate_handheld(20)
 	for m in _mascots:
 		m["squash"] = Vector2(0.82, 1.25)
 	queue_redraw()
@@ -136,6 +142,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if mb.device == -1:
+			return
 		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
 			click_pos = get_canvas_transform().affine_inverse() * mb.position
 			is_click = true
@@ -186,7 +194,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		var r: float = m.get("radius", 60.0)
 		if (click_pos - draw_pos).length() < r * 1.3:
 			m["squash"] = Vector2(1.38, 0.68)
-			_sfx.play_drop()
+			_sfx.play_merge(m.get("tier", 0), 1)
+			Input.vibrate_handheld(15)
 			queue_redraw()
 			return
 
