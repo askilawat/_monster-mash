@@ -4,11 +4,16 @@ extends Node2D
 const VIEW_W: float = 720.0
 const VIEW_H: float = 1280.0
 
-const WALL_LEFT: float = 46.0
-const WALL_RIGHT: float = 674.0
-const FLOOR_Y: float = 1225.0
-const DROP_Y: float = 205.0
-const DANGER_Y: float = 330.0
+const WALL_MARGIN: float = 10.0
+
+var wall_left: float = 10.0
+var wall_right: float = 710.0
+var floor_y: float = 1225.0
+var drop_y: float = 205.0
+var danger_y: float = 330.0
+var hud_top_y: float = 20.0
+var screen_w: float = VIEW_W
+var screen_h: float = VIEW_H
 
 const DROP_COOLDOWN_TIME: float = 0.52
 const DANGER_LIMIT_TIME: float = 2.00
@@ -40,13 +45,19 @@ var highest_tier_reached: int = 0
 var max_danger_ratio: float = 0.0
 var warning_sound_cooldown: float = 0.0
 var is_game_over: bool = false
+var is_paused: bool = false
 var is_muted: bool = false
+var _resume_input_cooldown: float = 0.0
 
 # Screen Shake & Visual Polish
 var shake_strength: float = 0.0
 var bg_time: float = 0.0
 
-# Game Over Buttons
+# HUD & Modal Buttons
+var _rect_btn_hud_pause := Rect2(482.0, 39.0, 48.0, 48.0)
+var _rect_btn_pause_resume := Rect2(180.0, 520.0, 360.0, 84.0)
+var _rect_btn_pause_restart := Rect2(180.0, 624.0, 360.0, 80.0)
+var _rect_btn_pause_home := Rect2(220.0, 724.0, 280.0, 70.0)
 var _rect_btn_play_again := Rect2(180.0, 770.0, 360.0, 86.0)
 var _rect_btn_home := Rect2(230.0, 876.0, 260.0, 68.0)
 
@@ -60,6 +71,7 @@ var _monster_scene: PackedScene = preload("res://scenes/Monster.tscn")
 
 func _ready() -> void:
 	randomize()
+	get_tree().set_quit_on_go_back(false)
 
 	# Enforce 2D physics gravity
 	ProjectSettings.set_setting("physics/2d/default_gravity", 980.0)
@@ -70,6 +82,8 @@ func _ready() -> void:
 	add_child(_sfx)
 
 	_load_save_data()
+	_update_layout_metrics()
+	get_viewport().size_changed.connect(_on_viewport_size_changed)
 	_build_floor_and_walls()
 
 	_monsters_container = Node2D.new()
@@ -91,6 +105,35 @@ func _ready() -> void:
 	_start_new_game()
 	print("[GAME] Main scene ready. Saved best score: %d" % best_score)
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		_on_back_requested()
+
+func _on_back_requested() -> void:
+	is_dragging = false
+	_resume_input_cooldown = 0.25
+	if is_game_over:
+		_go_home()
+	else:
+		_toggle_pause()
+
+func _toggle_pause() -> void:
+	if is_game_over:
+		return
+	is_paused = not is_paused
+	is_dragging = false
+	if not is_paused:
+		_resume_input_cooldown = 0.25
+	if _sfx != null:
+		_sfx.play_click()
+	queue_redraw()
+
+func _go_home() -> void:
+	_save_best_score()
+	if _sfx != null:
+		_sfx.play_click()
+	get_tree().change_scene_to_file("res://scenes/StartScreen.tscn")
+
 func _build_floor_and_walls() -> void:
 	_walls_body = StaticBody2D.new()
 	_walls_body.name = "FloorAndWalls"
@@ -102,34 +145,93 @@ func _build_floor_and_walls() -> void:
 
 	var thickness: float = 100.0
 	var wall_top: float = -100.0
-	var wall_h: float = maxf(get_viewport_rect().size.y, VIEW_H) + thickness * 2.0
+	var wall_h: float = screen_h + thickness * 2.0
 
 	# Left Screen Boundary Wall
 	var left_col := CollisionShape2D.new()
+	left_col.name = "LeftWall"
 	var left_shape := RectangleShape2D.new()
 	left_shape.size = Vector2(thickness, wall_h)
 	left_col.shape = left_shape
-	left_col.position = Vector2(WALL_LEFT - thickness * 0.5, wall_top + wall_h * 0.5)
+	left_col.position = Vector2(wall_left - thickness * 0.5, wall_top + wall_h * 0.5)
 	_walls_body.add_child(left_col)
 
 	# Right Screen Boundary Wall
 	var right_col := CollisionShape2D.new()
+	right_col.name = "RightWall"
 	var right_shape := RectangleShape2D.new()
 	right_shape.size = Vector2(thickness, wall_h)
 	right_col.shape = right_shape
-	right_col.position = Vector2(WALL_RIGHT + thickness * 0.5, wall_top + wall_h * 0.5)
+	right_col.position = Vector2(wall_right + thickness * 0.5, wall_top + wall_h * 0.5)
 	_walls_body.add_child(right_col)
 
 	# Bottom Floor where monsters land
 	var floor_col := CollisionShape2D.new()
+	floor_col.name = "FloorWall"
 	var floor_shape := RectangleShape2D.new()
-	floor_shape.size = Vector2(VIEW_W + thickness * 2.0, thickness)
+	floor_shape.size = Vector2(screen_w + thickness * 2.0, thickness)
 	floor_col.shape = floor_shape
-	floor_col.position = Vector2(VIEW_W * 0.5, FLOOR_Y + thickness * 0.5)
+	floor_col.position = Vector2(screen_w * 0.5, floor_y + thickness * 0.5)
 	_walls_body.add_child(floor_col)
+
+func _on_viewport_size_changed() -> void:
+	_update_layout_metrics()
+	if _walls_body != null:
+		var thickness: float = 100.0
+		var wall_top: float = -100.0
+		var wall_h: float = screen_h + thickness * 2.0
+		var left_col := _walls_body.get_node_or_null("LeftWall") as CollisionShape2D
+		if left_col != null and left_col.shape is RectangleShape2D:
+			(left_col.shape as RectangleShape2D).size = Vector2(thickness, wall_h)
+			left_col.position = Vector2(wall_left - thickness * 0.5, wall_top + wall_h * 0.5)
+		var right_col := _walls_body.get_node_or_null("RightWall") as CollisionShape2D
+		if right_col != null and right_col.shape is RectangleShape2D:
+			(right_col.shape as RectangleShape2D).size = Vector2(thickness, wall_h)
+			right_col.position = Vector2(wall_right + thickness * 0.5, wall_top + wall_h * 0.5)
+		var floor_col := _walls_body.get_node_or_null("FloorWall") as CollisionShape2D
+		if floor_col != null and floor_col.shape is RectangleShape2D:
+			(floor_col.shape as RectangleShape2D).size = Vector2(screen_w + thickness * 2.0, thickness)
+			floor_col.position = Vector2(screen_w * 0.5, floor_y + thickness * 0.5)
+	queue_redraw()
+
+func _update_layout_metrics() -> void:
+	var vp_size := get_viewport_rect().size
+	screen_w = maxf(vp_size.x, VIEW_W)
+	screen_h = maxf(vp_size.y, VIEW_H)
+
+	var top_safe_vp: float = 0.0
+	var bottom_safe_vp: float = 0.0
+	var win_size := DisplayServer.window_get_size()
+	if win_size.y > 0:
+		var safe_rect := DisplayServer.get_display_safe_area()
+		if safe_rect.size.y > 0:
+			var scale_y: float = screen_h / float(win_size.y)
+			top_safe_vp = maxf(0.0, float(safe_rect.position.y) * scale_y)
+			bottom_safe_vp = maxf(0.0, float(win_size.y - (safe_rect.position.y + safe_rect.size.y)) * scale_y)
+
+	wall_left = WALL_MARGIN
+	wall_right = screen_w - WALL_MARGIN
+	hud_top_y = maxf(top_safe_vp + 14.0, 20.0)
+	drop_y = hud_top_y + 185.0
+	danger_y = drop_y + 125.0
+	floor_y = screen_h - bottom_safe_vp - 55.0
+
+	var modal_y: float = (screen_h - 740.0) * 0.5
+	_rect_btn_play_again = Rect2(180.0, modal_y + 530.0, 360.0, 86.0)
+	_rect_btn_home = Rect2(230.0, modal_y + 636.0, 260.0, 68.0)
+
+	var hud_btn_y: float = hud_top_y + 43.0 - 24.0
+	_rect_btn_hud_pause = Rect2((screen_w - 214.0) - 24.0, hud_btn_y, 48.0, 48.0)
+
+	var p_modal_y: float = (screen_h - 460.0) * 0.5
+	var p_btn_x: float = (screen_w - 360.0) * 0.5
+	_rect_btn_pause_resume = Rect2(p_btn_x, p_modal_y + 130.0, 360.0, 82.0)
+	_rect_btn_pause_restart = Rect2(p_btn_x, p_modal_y + 230.0, 360.0, 82.0)
+	_rect_btn_pause_home = Rect2(p_btn_x, p_modal_y + 330.0, 360.0, 82.0)
 
 func _start_new_game() -> void:
 	is_game_over = false
+	is_paused = false
 	score = 0
 	display_score = 0.0
 	is_new_best = false
@@ -213,7 +315,7 @@ func _pick_spawn_tier(avoid_tier: int = -1) -> int:
 
 func _clamp_dropper_x(raw_x: float) -> float:
 	var base_r: float = MonsterData.TIER_RADII[current_tier]
-	return clampf(raw_x, WALL_LEFT + base_r + 4.0, WALL_RIGHT - base_r - 4.0)
+	return clampf(raw_x, wall_left + base_r + 4.0, wall_right - base_r - 4.0)
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
@@ -225,11 +327,13 @@ func _input(event: InputEvent) -> void:
 			_handle_pointer_up(cpos)
 	elif event is InputEventScreenDrag:
 		var sd := event as InputEventScreenDrag
-		if is_dragging and not is_game_over:
+		if is_dragging and not is_game_over and not is_paused:
 			var cpos: Vector2 = get_canvas_transform().affine_inverse() * sd.position
 			dropper_x = _clamp_dropper_x(cpos.x)
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if mb.device == -1:
+			return
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			var cpos: Vector2 = get_canvas_transform().affine_inverse() * mb.position
 			if mb.pressed:
@@ -238,7 +342,9 @@ func _input(event: InputEvent) -> void:
 				_handle_pointer_up(cpos)
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
-		if is_dragging and not is_game_over:
+		if mm.device == -1:
+			return
+		if is_dragging and not is_game_over and not is_paused:
 			var cpos: Vector2 = get_canvas_transform().affine_inverse() * mm.position
 			dropper_x = _clamp_dropper_x(cpos.x)
 
@@ -247,11 +353,29 @@ func _handle_pointer_down(pos: Vector2) -> void:
 		if _rect_btn_play_again.has_point(pos):
 			print("[UI] Game Over -> 'Play Again' button pressed")
 			_sfx.play_click()
+			_resume_input_cooldown = 0.25
 			_start_new_game()
 		elif _rect_btn_home.has_point(pos):
 			print("[UI] Game Over -> 'Home' button pressed")
+			_go_home()
+		return
+
+	if is_paused:
+		if _rect_btn_pause_resume.has_point(pos):
+			_toggle_pause()
+		elif _rect_btn_pause_restart.has_point(pos):
 			_sfx.play_click()
-			get_tree().change_scene_to_file("res://scenes/StartScreen.tscn")
+			_resume_input_cooldown = 0.25
+			_start_new_game()
+		elif _rect_btn_pause_home.has_point(pos):
+			_go_home()
+		return
+
+	if _resume_input_cooldown > 0.0:
+		return
+
+	if _rect_btn_hud_pause.grow(8.0).has_point(pos):
+		_toggle_pause()
 		return
 
 	# Drag monster left and right anywhere on screen
@@ -260,7 +384,7 @@ func _handle_pointer_down(pos: Vector2) -> void:
 	print("[INPUT] Pointer Down at (%.1f, %.1f) -> Dropper set to X: %.1f" % [pos.x, pos.y, dropper_x])
 
 func _handle_pointer_up(pos: Vector2) -> void:
-	if is_game_over:
+	if is_game_over or is_paused or _resume_input_cooldown > 0.0:
 		is_dragging = false
 		return
 	if is_dragging:
@@ -275,7 +399,7 @@ func _drop_current_monster() -> void:
 	drop_timer = DROP_COOLDOWN_TIME
 	_sfx.play_drop()
 
-	var spawn_pos := Vector2(_clamp_dropper_x(dropper_x), DROP_Y)
+	var spawn_pos := Vector2(_clamp_dropper_x(dropper_x), drop_y)
 	print("[DROP] Dropped Tier %d (%s) at (%.1f, %.1f)" % [
 		current_tier, MonsterData.get_monster_name(current_tier, current_pack_idx), spawn_pos.x, spawn_pos.y
 	])
@@ -367,8 +491,8 @@ func _execute_merge(monster_a: Monster, monster_b: Monster) -> void:
 	if next_t < MonsterData.TIER_COUNT:
 		var new_r: float = MonsterData.TIER_RADII[next_t]
 		var clamped_pos := Vector2(
-			clampf(mid_pos.x, WALL_LEFT + new_r + 2.0, WALL_RIGHT - new_r - 2.0),
-			minf(mid_pos.y, FLOOR_Y - new_r - 2.0)
+			clampf(mid_pos.x, wall_left + new_r + 2.0, wall_right - new_r - 2.0),
+			minf(mid_pos.y, floor_y - new_r - 2.0)
 		)
 		print("[MERGE EXECUTED] Merged 2x Tier %d -> New Tier %d (%s)! +%d pts, Combo: x%d" % [
 			merged_tier, next_t, MonsterData.get_monster_name(next_t, current_pack_idx), combo_bonus, combo_count
@@ -412,6 +536,13 @@ func _add_score(points: int) -> void:
 		print("[SCORE] *** NEW HIGH SCORE: %d ***" % best_score)
 
 func _process(delta: float) -> void:
+	if _resume_input_cooldown > 0.0:
+		_resume_input_cooldown = maxf(0.0, _resume_input_cooldown - delta)
+
+	if is_paused:
+		queue_redraw()
+		return
+
 	bg_time += delta
 
 	display_score = lerpf(display_score, float(score), minf(delta * 12.0, 1.0))
@@ -444,7 +575,7 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 func _physics_process(delta: float) -> void:
-	if is_game_over:
+	if is_game_over or is_paused:
 		return
 
 	var monsters: Array[Monster] = []
@@ -472,9 +603,9 @@ func _physics_process(delta: float) -> void:
 
 		m.sim_pos += m.sim_vel * delta
 
-		var min_x: float = WALL_LEFT + m.radius + 1.0
-		var max_x: float = WALL_RIGHT - m.radius - 1.0
-		var floor_limit: float = FLOOR_Y - m.radius
+		var min_x: float = wall_left + m.radius + 1.0
+		var max_x: float = wall_right - m.radius - 1.0
+		var floor_limit: float = floor_y - m.radius
 
 		if m.sim_pos.x < min_x:
 			m.sim_pos.x = min_x
@@ -534,13 +665,13 @@ func _physics_process(delta: float) -> void:
 						continue
 
 					var normal: Vector2 = delta_pos / dist if dist > 0.001 else Vector2(0.0, -1.0)
-					var a_on_floor := (ma.sim_pos.y >= FLOOR_Y - ma.radius - 2.0)
-					var b_on_floor := (mb.sim_pos.y >= FLOOR_Y - mb.radius - 2.0)
+					var a_on_floor := (ma.sim_pos.y >= floor_y - ma.radius - 2.0)
+					var b_on_floor := (mb.sim_pos.y >= floor_y - mb.radius - 2.0)
 
 					# Break symmetry only for active falling impacts that are almost perfectly vertical
 					if absf(delta_pos.x) < 2.0 and ((not a_on_floor and ma.sim_vel.y > 60.0) or (not b_on_floor and mb.sim_vel.y > 60.0)):
-						var room_left := minf(ma.sim_pos.x - WALL_LEFT, mb.sim_pos.x - WALL_LEFT)
-						var room_right := minf(WALL_RIGHT - ma.sim_pos.x, WALL_RIGHT - mb.sim_pos.x)
+						var room_left := minf(ma.sim_pos.x - wall_left, mb.sim_pos.x - wall_left)
+						var room_right := minf(wall_right - ma.sim_pos.x, wall_right - mb.sim_pos.x)
 						var dir_sign := 1.0 if room_right >= room_left else -1.0
 						delta_pos.x = 2.0 * dir_sign
 						dist = delta_pos.length()
@@ -560,10 +691,10 @@ func _physics_process(delta: float) -> void:
 					mb.sim_pos += normal * (move_amt * ratio_b)
 
 					# Clamp inside container walls and floor
-					ma.sim_pos.x = clampf(ma.sim_pos.x, WALL_LEFT + ma.radius + 1.0, WALL_RIGHT - ma.radius - 1.0)
-					ma.sim_pos.y = minf(ma.sim_pos.y, FLOOR_Y - ma.radius)
-					mb.sim_pos.x = clampf(mb.sim_pos.x, WALL_LEFT + mb.radius + 1.0, WALL_RIGHT - mb.radius - 1.0)
-					mb.sim_pos.y = minf(mb.sim_pos.y, FLOOR_Y - mb.radius)
+					ma.sim_pos.x = clampf(ma.sim_pos.x, wall_left + ma.radius + 1.0, wall_right - ma.radius - 1.0)
+					ma.sim_pos.y = minf(ma.sim_pos.y, floor_y - ma.radius)
+					mb.sim_pos.x = clampf(mb.sim_pos.x, wall_left + mb.radius + 1.0, wall_right - mb.radius - 1.0)
+					mb.sim_pos.y = minf(mb.sim_pos.y, floor_y - mb.radius)
 
 					if pass_idx == 0:
 						var rel_vel := mb.sim_vel - ma.sim_vel
@@ -588,7 +719,7 @@ func _physics_process(delta: float) -> void:
 		if not is_instance_valid(m) or m.is_merging:
 			continue
 		var move_delta: Vector2 = m.sim_pos - prev_positions[i]
-		var on_floor := (m.sim_pos.y >= FLOOR_Y - m.radius - 1.0)
+		var on_floor := (m.sim_pos.y >= floor_y - m.radius - 1.0)
 
 		if on_floor:
 			m.sim_rot = 0.0
@@ -625,7 +756,7 @@ func _physics_process(delta: float) -> void:
 			continue
 		if m.has_landed and m.life_time > 0.6:
 			var top_edge: float = m.sim_pos.y - m.radius * 0.70
-			if top_edge < DANGER_Y:
+			if top_edge < danger_y:
 				m.danger_time += delta
 				var ratio := clampf(m.danger_time / DANGER_LIMIT_TIME, 0.0, 1.0)
 				if ratio > highest_danger:
@@ -684,39 +815,39 @@ func _draw() -> void:
 	draw_rect(Rect2(-100, -100, screen_w + 200, screen_h + 200), Color("#1a1030"))
 
 	# Side Boundary Borders (Left & Right walls)
-	draw_rect(Rect2(0, 0, WALL_LEFT, FLOOR_Y), Color("#2d1b4e"))
-	draw_line(Vector2(WALL_LEFT, 0), Vector2(WALL_LEFT, FLOOR_Y), Color("#8e65f0"), 4.0)
-	draw_rect(Rect2(WALL_RIGHT, 0, screen_w - WALL_RIGHT, FLOOR_Y), Color("#2d1b4e"))
-	draw_line(Vector2(WALL_RIGHT, 0), Vector2(WALL_RIGHT, FLOOR_Y), Color("#8e65f0"), 4.0)
+	draw_rect(Rect2(0, 0, wall_left, floor_y), Color("#2d1b4e"))
+	draw_line(Vector2(wall_left, 0), Vector2(wall_left, floor_y), Color("#8e65f0"), 4.0)
+	draw_rect(Rect2(wall_right, 0, screen_w - wall_right, floor_y), Color("#2d1b4e"))
+	draw_line(Vector2(wall_right, 0), Vector2(wall_right, floor_y), Color("#8e65f0"), 4.0)
 
 	# 2. Floor at the Bottom where monsters land
-	draw_rect(Rect2(0, FLOOR_Y, screen_w, screen_h - FLOOR_Y + 100), Color("#2d1b4e"))
-	draw_rect(Rect2(0, FLOOR_Y, screen_w, 18), Color("#8e65f0"))
-	draw_line(Vector2(0, FLOOR_Y), Vector2(screen_w, FLOOR_Y), Color("#d1c4e9"), 4.0)
+	draw_rect(Rect2(0, floor_y, screen_w, screen_h - floor_y + 100), Color("#2d1b4e"))
+	draw_rect(Rect2(0, floor_y, screen_w, 18), Color("#8e65f0"))
+	draw_line(Vector2(0, floor_y), Vector2(screen_w, floor_y), Color("#d1c4e9"), 4.0)
 
 
 	# 3. Danger Line (with warning flash when monsters stack high)
 	var danger_col := Color(1.0, 0.25, 0.3, 0.65 + max_danger_ratio * 0.35) if max_danger_ratio > 0.05 else Color(1.0, 1.0, 1.0, 0.14)
-	var cur_x: float = WALL_LEFT + 12.0
-	while cur_x < WALL_RIGHT - 12.0:
-		var end_x := minf(cur_x + 18.0, WALL_RIGHT - 12.0)
-		draw_line(Vector2(cur_x, DANGER_Y), Vector2(end_x, DANGER_Y), danger_col, 3.5 if max_danger_ratio <= 0.1 else 5.5)
+	var cur_x: float = wall_left + 12.0
+	while cur_x < wall_right - 12.0:
+		var end_x := minf(cur_x + 18.0, wall_right - 12.0)
+		draw_line(Vector2(cur_x, danger_y), Vector2(end_x, danger_y), danger_col, 3.5 if max_danger_ratio <= 0.1 else 5.5)
 		cur_x += 30.0
 
 	if max_danger_ratio > 0.15 and font_reg != null:
 		var warn_pulse := 0.6 + 0.4 * sin(Time.get_ticks_msec() * 0.015)
-		draw_string_outline(font_reg, Vector2(0, DANGER_Y - 10), "! DANGER !", HORIZONTAL_ALIGNMENT_CENTER, VIEW_W, 20, 5, Color(0.2, 0.0, 0.0, warn_pulse))
-		draw_string(font_reg, Vector2(0, DANGER_Y - 10), "! DANGER !", HORIZONTAL_ALIGNMENT_CENTER, VIEW_W, 20, Color(1.0, 0.2, 0.3, warn_pulse))
+		draw_string_outline(font_reg, Vector2(0, danger_y - 10), "! DANGER !", HORIZONTAL_ALIGNMENT_CENTER, screen_w, 20, 5, Color(0.2, 0.0, 0.0, warn_pulse))
+		draw_string(font_reg, Vector2(0, danger_y - 10), "! DANGER !", HORIZONTAL_ALIGNMENT_CENTER, screen_w, 20, Color(1.0, 0.2, 0.3, warn_pulse))
 
 	# 4. Top HUD: BEST Score (Left), Current Score (Center), NEXT Monster (Right)
 	if font_reg != null:
 		var card_w: float = 116.0
 		var card_h: float = 86.0
-		var card_y: float = 20.0
-		var pad_x: float = 18.0
+		var card_y: float = hud_top_y
+		var pad_x: float = 14.0
 
-		var best_card_x: float = WALL_LEFT + pad_x
-		var next_card_x: float = WALL_RIGHT - card_w - pad_x
+		var best_card_x: float = wall_left + pad_x
+		var next_card_x: float = wall_right - card_w - pad_x
 
 		# Best Score Card (Top Left)
 		var sb_best := StyleBoxFlat.new()
@@ -761,6 +892,14 @@ func _draw() -> void:
 			draw_texture(next_tex, -next_tex.get_size() * 0.5)
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
+		# HUD Pause Button (Right of Score)
+		var pause_c := _rect_btn_hud_pause.get_center()
+		draw_circle(pause_c, 22.0, Color("#22143b"))
+		draw_arc(pause_c, 22.0, 0.0, TAU, 28, Color("#8e65f0"), 2.0, true)
+		var bar_col := Color("#ffd54f")
+		draw_rect(Rect2(pause_c.x - 6.0, pause_c.y - 7.0, 4.0, 14.0), bar_col)
+		draw_rect(Rect2(pause_c.x + 2.0, pause_c.y - 7.0, 4.0, 14.0), bar_col)
+
 	# 5. Monster at Top Position (Drag Left/Right, Release to Drop)
 	if not is_game_over:
 		_draw_top_monster()
@@ -774,16 +913,16 @@ func _draw_top_monster() -> void:
 	var r: float = MonsterData.TIER_RADII[current_tier]
 	var col: Color = MonsterData.get_monster_color(current_tier, current_pack_idx)
 
-	# Subtle horizontal track line showing the drag rail at DROP_Y
-	draw_line(Vector2(WALL_LEFT + 24.0, DROP_Y), Vector2(WALL_RIGHT - 24.0, DROP_Y), Color(1.0, 1.0, 1.0, 0.08), 3.0)
+	# Subtle horizontal track line showing the drag rail at drop_y
+	draw_line(Vector2(wall_left + 16.0, drop_y), Vector2(wall_right - 16.0, drop_y), Color(1.0, 1.0, 1.0, 0.08), 3.0)
 
 	# Vertical dotted aim line down to the floor
 	if can_drop:
 		var mid: int = MonsterData.get_monster_id(current_tier, current_pack_idx)
 		var base_r: float = MonsterData.TIER_RADII[current_tier]
 
-		var step_y: float = DROP_Y + base_r + 10.0
-		while step_y < FLOOR_Y - 12.0:
+		var step_y: float = drop_y + base_r + 10.0
+		while step_y < floor_y - 12.0:
 			draw_circle(Vector2(dx, step_y), 3.0, Color(col.r, col.g, col.b, 0.45 if is_dragging else 0.25))
 			step_y += 22.0
 
@@ -793,19 +932,25 @@ func _draw_top_monster() -> void:
 			var tf: Dictionary = MonsterData.get_sprite_transform_for_radius(mid, base_r)
 			var sc: Vector2 = tf["scale"]
 			var off: Vector2 = tf["offset"]
-			draw_set_transform(Vector2(dx, DROP_Y) + off, 0.0, sc)
+			draw_set_transform(Vector2(dx, drop_y) + off, 0.0, sc)
 			draw_texture(tex, -tex.get_size() * 0.5)
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 func _draw_game_over_overlay() -> void:
-	if not is_game_over or _overlay_node == null:
+	if _overlay_node == null:
+		return
+	if is_paused and not is_game_over:
+		_draw_pause_overlay()
+		return
+	if not is_game_over:
 		return
 	var font_reg: Font = MonsterData.get_font(false)
 	var font_ita: Font = MonsterData.get_font(true)
 
-	_overlay_node.draw_rect(Rect2(-40, -40, VIEW_W + 80, VIEW_H + 80), Color(0.05, 0.02, 0.11, 0.84))
+	_overlay_node.draw_rect(Rect2(-100, -100, screen_w + 200, screen_h + 200), Color(0.05, 0.02, 0.11, 0.84))
 
-	var modal := Rect2(84, 240, 552, 740)
+	var modal_y: float = (screen_h - 740.0) * 0.5
+	var modal := Rect2(84, modal_y, 552, 740)
 	var sb_shadow := StyleBoxFlat.new()
 	sb_shadow.bg_color = Color("#090412")
 	sb_shadow.set_corner_radius_all(28)
@@ -878,3 +1023,61 @@ func _draw_game_over_overlay() -> void:
 		var hy := _rect_btn_home.position.y + _rect_btn_home.size.y * 0.5 + 8.0
 		_overlay_node.draw_string_outline(font_reg, Vector2(_rect_btn_home.position.x, hy), "HOME", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_home.size.x, 20, 6, Color("#120824"))
 		_overlay_node.draw_string(font_reg, Vector2(_rect_btn_home.position.x, hy), "HOME", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_home.size.x, 20, Color.WHITE)
+
+func _draw_pause_overlay() -> void:
+	var font_reg: Font = MonsterData.get_font(false)
+	_overlay_node.draw_rect(Rect2(-100, -100, screen_w + 200, screen_h + 200), Color(0.05, 0.02, 0.11, 0.80))
+
+	var modal_y: float = (screen_h - 460.0) * 0.5
+	var modal := Rect2((screen_w - 512.0) * 0.5, modal_y, 512, 460)
+	var sb_shadow := StyleBoxFlat.new()
+	sb_shadow.bg_color = Color("#090412")
+	sb_shadow.set_corner_radius_all(28)
+	_overlay_node.draw_style_box(sb_shadow, Rect2(modal.position + Vector2(0, 10), modal.size))
+
+	var sb_card := StyleBoxFlat.new()
+	sb_card.bg_color = Color("#261642")
+	sb_card.border_color = Color("#8e65f0")
+	sb_card.set_border_width_all(4)
+	sb_card.set_corner_radius_all(28)
+	_overlay_node.draw_style_box(sb_card, modal)
+
+	if font_reg != null:
+		_overlay_node.draw_string_outline(font_reg, Vector2(modal.position.x, modal.position.y + 76.0), "PAUSED", HORIZONTAL_ALIGNMENT_CENTER, modal.size.x, 40, 10, Color("#0d051a"))
+		_overlay_node.draw_string(font_reg, Vector2(modal.position.x, modal.position.y + 76.0), "PAUSED", HORIZONTAL_ALIGNMENT_CENTER, modal.size.x, 40, Color("#ffdf5d"))
+
+	# Resume Button
+	var sb_res := StyleBoxFlat.new()
+	sb_res.bg_color = Color("#43a047")
+	sb_res.border_color = Color("#a5d6a7")
+	sb_res.set_border_width_all(3)
+	sb_res.set_corner_radius_all(22)
+	_overlay_node.draw_style_box(sb_res, _rect_btn_pause_resume)
+	if font_reg != null:
+		var ry := _rect_btn_pause_resume.position.y + _rect_btn_pause_resume.size.y * 0.5 + 9.0
+		_overlay_node.draw_string_outline(font_reg, Vector2(_rect_btn_pause_resume.position.x, ry), "RESUME", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_pause_resume.size.x, 26, 7, Color("#0a290d"))
+		_overlay_node.draw_string(font_reg, Vector2(_rect_btn_pause_resume.position.x, ry), "RESUME", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_pause_resume.size.x, 26, Color.WHITE)
+
+	# Restart Button
+	var sb_rst := StyleBoxFlat.new()
+	sb_rst.bg_color = Color("#3949ab")
+	sb_rst.border_color = Color("#9fa8da")
+	sb_rst.set_border_width_all(2)
+	sb_rst.set_corner_radius_all(20)
+	_overlay_node.draw_style_box(sb_rst, _rect_btn_pause_restart)
+	if font_reg != null:
+		var sy := _rect_btn_pause_restart.position.y + _rect_btn_pause_restart.size.y * 0.5 + 8.0
+		_overlay_node.draw_string_outline(font_reg, Vector2(_rect_btn_pause_restart.position.x, sy), "RESTART", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_pause_restart.size.x, 22, 6, Color("#0d051a"))
+		_overlay_node.draw_string(font_reg, Vector2(_rect_btn_pause_restart.position.x, sy), "RESTART", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_pause_restart.size.x, 22, Color.WHITE)
+
+	# Home Button
+	var sb_hm := StyleBoxFlat.new()
+	sb_hm.bg_color = Color("#5e35b1")
+	sb_hm.border_color = Color("#b39ddb")
+	sb_hm.set_border_width_all(2)
+	sb_hm.set_corner_radius_all(20)
+	_overlay_node.draw_style_box(sb_hm, _rect_btn_pause_home)
+	if font_reg != null:
+		var hy := _rect_btn_pause_home.position.y + _rect_btn_pause_home.size.y * 0.5 + 8.0
+		_overlay_node.draw_string_outline(font_reg, Vector2(_rect_btn_pause_home.position.x, hy), "HOME", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_pause_home.size.x, 22, 6, Color("#120824"))
+		_overlay_node.draw_string(font_reg, Vector2(_rect_btn_pause_home.position.x, hy), "HOME", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_pause_home.size.x, 22, Color.WHITE)

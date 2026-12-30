@@ -14,6 +14,7 @@ var _mascots: Array[Dictionary] = []
 var _particles: Array[Dictionary] = []
 
 func _ready() -> void:
+	get_tree().set_quit_on_go_back(true)
 	_sfx = SoundFX.new()
 	_sfx.name = "SoundFX"
 	add_child(_sfx)
@@ -154,7 +155,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	# 1. Audio toggle button (top right with symmetric padding)
 	var top_bar_pad_x: float = 36.0
-	var top_bar_y: float = 66.0
+	var top_bar_y: float = maxf(66.0, _get_top_safe_vp(screen_h) + 38.0)
 	var audio_pos := Vector2(screen_w - top_bar_pad_x - 26.0, top_bar_y)
 	if (click_pos - audio_pos).length() < 36.0:
 		_toggle_mute()
@@ -196,6 +197,16 @@ func _start_game() -> void:
 	print("[START SCREEN] Starting game with Pack '%s'..." % MonsterData.PACKS[_current_pack_idx]["name"])
 	_sfx.play_click()
 	get_tree().change_scene_to_file("res://scenes/Main.tscn")
+
+func _get_top_safe_vp(cur_screen_h: float) -> float:
+	var win_size := DisplayServer.window_get_size()
+	if win_size.y <= 0:
+		return 0.0
+	var safe_rect := DisplayServer.get_display_safe_area()
+	if safe_rect.size.y <= 0:
+		return 0.0
+	var scale_y: float = cur_screen_h / float(win_size.y)
+	return maxf(0.0, float(safe_rect.position.y) * scale_y)
 
 func _format_number(val: int) -> String:
 	var s := str(val)
@@ -239,7 +250,7 @@ func _draw() -> void:
 
 	# 3. Top Bar (Trophy on Left, Audio on Right with symmetric top_bar_pad_x)
 	var top_bar_pad_x: float = 36.0
-	var top_bar_y: float = 66.0
+	var top_bar_y: float = maxf(66.0, _get_top_safe_vp(screen_h) + 38.0)
 	_draw_trophy_badge(top_bar_pad_x, top_bar_y, _best_score, font_reg)
 	_draw_audio_button(Vector2(screen_w - top_bar_pad_x - 26.0, top_bar_y), _is_muted)
 
