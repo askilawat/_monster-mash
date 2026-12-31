@@ -48,6 +48,13 @@ func _ready() -> void:
 	else:
 		print("[AD MANAGER] Desktop mode: simulated ad responses enabled.")
 
+func _exit_tree() -> void:
+	if _ad_view != null:
+		_ad_view.destroy()
+		_ad_view = null
+	_cleanup_interstitial()
+	_cleanup_rewarded()
+
 func _initialize_admob() -> void:
 	var init_listener := OnInitializationCompleteListener.new()
 	init_listener.on_initialization_complete = func(_status: InitializationStatus) -> void:
@@ -61,6 +68,13 @@ func _initialize_admob() -> void:
 func notify_run_started() -> void:
 	_run_start_time = Time.get_ticks_msec() * 0.001
 	_watched_rewarded_this_run = false
+	if _is_mobile and _initialized:
+		if _ad_view == null:
+			_load_banner()
+		if _interstitial_ad == null and not _interstitial_loading:
+			_load_interstitial()
+		if _rewarded_ad == null and not _rewarded_loading:
+			_load_rewarded()
 
 func notify_run_ended() -> void:
 	var now := Time.get_ticks_msec() * 0.001
@@ -132,7 +146,7 @@ func show_rewarded_revive(on_rewarded: Callable, on_closed: Callable) -> void:
 	cb.on_ad_dismissed_full_screen_content = func() -> void:
 		_cleanup_rewarded()
 		_load_rewarded()
-		_finish_rewarded_flow()
+		call_deferred("_finish_rewarded_flow")
 	cb.on_ad_failed_to_show_full_screen_content = func(_err: AdError) -> void:
 		_cleanup_rewarded()
 		_load_rewarded()

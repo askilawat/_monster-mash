@@ -162,17 +162,6 @@ func _physics_process(delta: float) -> void:
 	if _bounce_cooldown > 0.0:
 		_bounce_cooldown -= delta
 
-	# Continuously check contacts so two resting same-tier monsters never miss a merge
-	var bodies := get_colliding_bodies()
-	for b in bodies:
-		if b is Monster:
-			var other := b as Monster
-			if not other.is_merging and other.tier == tier and other != self:
-				merge_requested.emit(self, other)
-				return
-		elif not has_landed and life_time > 0.08:
-			has_landed = true
-
 	if danger_time > 0.0:
 		queue_redraw()
 

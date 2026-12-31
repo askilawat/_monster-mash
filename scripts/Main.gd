@@ -57,7 +57,10 @@ var _did_drag_this_drop: bool = false
 var _last_dropped_monster: Monster = null
 var _drop_wait_elapsed: float = 0.0
 var _used_revive_this_run: bool = false
+var _show_revive_on_gameover: bool = false
 var _ad_pending: bool = false
+var _sim_monsters: Array[Monster] = []
+var _sim_prev_pos: Array[Vector2] = []
 
 # Screen Shake & Visual Polish
 var shake_strength: float = 0.0
@@ -232,6 +235,8 @@ func _notification(what: int) -> void:
 		_on_back_requested()
 
 func _on_back_requested() -> void:
+	if _ad_pending:
+		return
 	is_dragging = false
 	_resume_input_cooldown = 0.25
 	if is_game_over:
@@ -249,10 +254,13 @@ func _toggle_pause() -> void:
 	if _sfx != null:
 		_sfx.play_pause(is_paused)
 		_sfx.set_bgm_ducked(is_paused)
+	if _overlay_node != null:
+		_overlay_node.queue_redraw()
 	queue_redraw()
 
 func _go_home() -> void:
 	_save_best_score()
+	AdManager.hide_banner()
 	if _sfx != null:
 		_sfx.play_click()
 	get_tree().change_scene_to_file("res://scenes/StartScreen.tscn")
@@ -345,10 +353,11 @@ func _update_layout_metrics() -> void:
 	AdManager.set_banner_bottom_margin(nav_bar_reserve, screen_h)
 	floor_y = screen_h - nav_bar_reserve - banner_space - 22.0
 
-	var modal_y: float = (screen_h - 740.0) * 0.5
-	_rect_btn_revive = Rect2((screen_w - 380.0) * 0.5, modal_y + 492.0, 380.0, 74.0)
-	_rect_btn_play_again = Rect2(180.0, modal_y + 530.0, 360.0, 86.0)
-	_rect_btn_home = Rect2(230.0, modal_y + 636.0, 260.0, 68.0)
+	var modal_y: float = (screen_h - 770.0) * 0.5
+	var go_btn_x: float = (screen_w - 360.0) * 0.5
+	_rect_btn_revive = Rect2(go_btn_x, modal_y + 482.0, 360.0, 74.0)
+	_rect_btn_play_again = Rect2(go_btn_x, modal_y + 530.0, 360.0, 84.0)
+	_rect_btn_home = Rect2(go_btn_x, modal_y + 636.0, 360.0, 84.0)
 
 	var hud_btn_y: float = hud_top_y + 43.0 - 24.0
 	_rect_btn_hud_sound = Rect2(214.0 - 24.0, hud_btn_y, 48.0, 48.0)
@@ -402,11 +411,8 @@ func _start_new_game() -> void:
 	can_drop = true
 	drop_timer = 0.0
 	is_dragging = false
-	print("[GAME STATE] New Game started! Pack: '%s'. Current Dropper: Tier %d (%s), Next: Tier %d (%s)" % [
-		MonsterData.PACKS[current_pack_idx]["name"],
-		current_tier, MonsterData.get_monster_name(current_tier, current_pack_idx),
-		next_tier, MonsterData.get_monster_name(next_tier, current_pack_idx)
-	])
+	if _overlay_node != null:
+		_overlay_node.queue_redraw()
 	queue_redraw()
 
 func _pick_spawn_tier(avoid_tier: int = -1) -> int:
@@ -559,10 +565,11 @@ func _handle_pointer_down(pos: Vector2) -> void:
 	if _ad_pending:
 		return
 	if is_game_over:
-		var show_revive: bool = (not _used_revive_this_run and AdManager.is_rewarded_ready())
-		var modal_y: float = (screen_h - 740.0) * 0.5
-		var play_rect: Rect2 = Rect2(180.0, modal_y + 578.0, 360.0, 74.0) if show_revive else _rect_btn_play_again
-		var home_rect: Rect2 = Rect2(230.0, modal_y + 662.0, 260.0, 58.0) if show_revive else _rect_btn_home
+		var show_revive: bool = _show_revive_on_gameover
+		var modal_y: float = (screen_h - 770.0) * 0.5
+		var go_btn_x: float = (screen_w - 360.0) * 0.5
+		var play_rect: Rect2 = Rect2(go_btn_x, modal_y + 572.0, 360.0, 74.0) if show_revive else _rect_btn_play_again
+		var home_rect: Rect2 = Rect2(go_btn_x, modal_y + 662.0, 360.0, 74.0) if show_revive else _rect_btn_home
 
 		if show_revive and _rect_btn_revive.has_point(pos):
 			_ad_pending = true
@@ -637,7 +644,6 @@ func _handle_pointer_down(pos: Vector2) -> void:
 	_drag_start_x = pos.x
 	_did_drag_this_drop = false
 	dropper_x = _clamp_dropper_x(pos.x)
-	print("[INPUT] Pointer Down at (%.1f, %.1f) -> Dropper set to X: %.1f" % [pos.x, pos.y, dropper_x])
 
 func _handle_pointer_up(pos: Vector2) -> void:
 	if is_game_over or is_paused or _resume_input_cooldown > 0.0:
@@ -646,7 +652,6 @@ func _handle_pointer_up(pos: Vector2) -> void:
 	if is_dragging:
 		is_dragging = false
 		dropper_x = _clamp_dropper_x(pos.x)
-		print("[INPUT] Pointer Up at (%.1f, %.1f) -> can_drop: %s" % [pos.x, pos.y, str(can_drop)])
 		if can_drop:
 			_drop_current_monster()
 
@@ -671,9 +676,6 @@ func _drop_current_monster() -> void:
 	combo_timer = 0.0
 
 	var spawn_pos := Vector2(_clamp_dropper_x(dropper_x), drop_y)
-	print("[DROP] Dropped Tier %d (%s) at (%.1f, %.1f)" % [
-		current_tier, MonsterData.get_monster_name(current_tier, current_pack_idx), spawn_pos.x, spawn_pos.y
-	])
 	var m: Monster = _spawn_monster(current_tier, spawn_pos, false)
 	_last_dropped_monster = m
 	_drop_wait_elapsed = 0.0
@@ -692,10 +694,6 @@ func _drop_current_monster() -> void:
 	if _spawn_history.size() > 8:
 		_spawn_history.pop_front()
 	dropper_x = _clamp_dropper_x(dropper_x)
-	print("[DROP] Next prepared: Tier %d (%s), Dropper now: Tier %d (%s)" % [
-		next_tier, MonsterData.get_monster_name(next_tier, current_pack_idx),
-		current_tier, MonsterData.get_monster_name(current_tier, current_pack_idx)
-	])
 
 func _spawn_monster(tier: int, pos: Vector2, is_merged: bool) -> Monster:
 	var m: Monster = _monster_scene.instantiate() as Monster
@@ -708,9 +706,6 @@ func _spawn_monster(tier: int, pos: Vector2, is_merged: bool) -> Monster:
 	m.merge_requested.connect(_on_monster_merge_requested)
 	m.bounce_occurred.connect(_on_monster_bounce)
 	_monsters_container.add_child(m)
-	print("[SPAWN] Monster spawned: Tier %d (%s) at (%.1f, %.1f), merged=%s, radius=%.1f" % [
-		tier, MonsterData.get_monster_name(tier, current_pack_idx), pos.x, pos.y, str(is_merged), m.radius
-	])
 	return m
 
 func _on_monster_bounce(speed: float) -> void:
@@ -727,9 +722,6 @@ func _on_monster_merge_requested(monster_a: Monster, monster_b: Monster) -> void
 	if monster_a.tier != monster_b.tier:
 		return
 
-	print("[MERGE DETECTED] Pair of Tier %d (%s) colliding -> Scheduling merge" % [
-		monster_a.tier, MonsterData.get_monster_name(monster_a.tier, current_pack_idx)
-	])
 	# Mark immediately to prevent duplicate collision events in the same frame
 	monster_a.is_merging = true
 	monster_b.is_merging = true
@@ -769,9 +761,6 @@ func _execute_merge(monster_a: Monster, monster_b: Monster) -> void:
 			clampf(mid_pos.x, wall_left + new_r + 2.0, wall_right - new_r - 2.0),
 			minf(mid_pos.y, floor_y - new_r - 2.0)
 		)
-		print("[MERGE EXECUTED] Merged 2x Tier %d -> New Tier %d (%s)! +%d pts, Combo: x%d" % [
-			merged_tier, next_t, MonsterData.get_monster_name(next_t, current_pack_idx), combo_bonus, combo_count
-		])
 		var spawned: Monster = _spawn_monster(next_t, clamped_pos, true)
 		spawned.sim_pos = clamped_pos
 		spawned.sim_vel = Vector2(0.0, -60.0)
@@ -791,9 +780,6 @@ func _execute_merge(monster_a: Monster, monster_b: Monster) -> void:
 		Input.vibrate_handheld(clampi(18 + next_t * 3 + combo_count * 4, 18, 60))
 		shake_strength = maxf(shake_strength, clampf(2.0 + float(next_t) * 0.85, 2.5, 11.0))
 	else:
-		print("[MEGA MERGE] MAXIMUM TIER %d EVOLVED! Boss points: +%d, Combo: x%d" % [
-			merged_tier, combo_bonus, combo_count
-		])
 		var boss_col: Color = MonsterData.get_monster_color(MonsterData.TIER_COUNT - 1, current_pack_idx)
 		var boss_r: float = MonsterData.TIER_RADII[MonsterData.TIER_COUNT - 1]
 		_spawn_merge_effect(mid_pos, boss_col, boss_r, combo_bonus, combo_count)
@@ -810,7 +796,6 @@ func _spawn_merge_effect(pos: Vector2, col: Color, radius: float, points: int, c
 func _add_score(points: int) -> void:
 	var prev_best := best_score
 	score += points
-	print("[SCORE] +%d pts -> Current Score: %d (Best: %d)" % [points, score, best_score])
 	if score > best_score:
 		best_score = score
 		is_new_best = true
@@ -820,7 +805,6 @@ func _add_score(points: int) -> void:
 				_sfx.play_new_best()
 			Input.vibrate_handheld(35)
 		_save_best_score()
-		print("[SCORE] *** NEW HIGH SCORE: %d ***" % best_score)
 
 func _process(delta: float) -> void:
 	if _resume_input_cooldown > 0.0:
@@ -876,20 +860,21 @@ func _physics_process(raw_delta: float) -> void:
 		return
 	var delta := minf(raw_delta, 0.033)
 
-	var monsters: Array[Monster] = []
+	_sim_monsters.clear()
 	for child in _monsters_container.get_children():
 		if child is Monster:
 			var m := child as Monster
 			if is_instance_valid(m) and not m.is_queued_for_deletion() and not m.is_merging:
-				monsters.append(m)
+				_sim_monsters.append(m)
 
+	var monsters := _sim_monsters
 	var count := monsters.size()
 	if count == 0:
 		return
 
 	# Step 1: Advance gravity & velocity for all monsters
-	var prev_positions: Array[Vector2] = []
-	prev_positions.resize(count)
+	_sim_prev_pos.resize(count)
+	var prev_positions := _sim_prev_pos
 	for i in range(count):
 		var m: Monster = monsters[i]
 		prev_positions[i] = m.sim_pos
@@ -1079,6 +1064,7 @@ func _trigger_game_over() -> void:
 		return
 	is_game_over = true
 	is_dragging = false
+	_show_revive_on_gameover = (not _used_revive_this_run and AdManager.is_rewarded_ready())
 	AdManager.notify_run_ended()
 	print("[GAME OVER] Triggered! Final Score: %d, Merges: %d, Highest Tier: %d (%s), Max Combo: x%d" % [
 		score, total_merges, highest_tier_reached, MonsterData.get_monster_name(highest_tier_reached, current_pack_idx), max_combo_reached
@@ -1088,6 +1074,8 @@ func _trigger_game_over() -> void:
 		_sfx.set_bgm_ducked(true)
 	Input.vibrate_handheld(60)
 	_save_best_score()
+	if _overlay_node != null:
+		_overlay_node.queue_redraw()
 	queue_redraw()
 
 func _on_revive_rewarded() -> void:
@@ -1122,6 +1110,7 @@ func _on_revive_rewarded() -> void:
 			var col: Color = MonsterData.get_monster_color(m.tier, current_pack_idx)
 			_spawn_merge_effect(m.sim_pos, col, m.radius, 0, 1)
 			m.is_merging = true
+			_monsters_container.remove_child(m)
 			m.queue_free()
 			cleared += 1
 
@@ -1129,10 +1118,14 @@ func _on_revive_rewarded() -> void:
 		_sfx.play_powerup()
 		_sfx.set_bgm_ducked(false)
 	Input.vibrate_handheld(40)
+	if _overlay_node != null:
+		_overlay_node.queue_redraw()
 	queue_redraw()
 
 func _on_revive_closed() -> void:
 	_ad_pending = false
+	if _overlay_node != null:
+		_overlay_node.queue_redraw()
 	queue_redraw()
 
 func _load_save_data() -> void:
@@ -1277,8 +1270,8 @@ func _draw() -> void:
 	if not is_game_over:
 		_draw_top_monster()
 
-	# 6. Game Over Overlay
-	if _overlay_node != null:
+	# 6. Game Over / Pause Overlay (only redraw when actually visible)
+	if _overlay_node != null and (is_game_over or is_paused):
 		_overlay_node.queue_redraw()
 
 func _draw_top_monster() -> void:
@@ -1324,8 +1317,8 @@ func _draw_game_over_overlay() -> void:
 
 	_overlay_node.draw_rect(Rect2(-100, -100, screen_w + 200, screen_h + 200), Color(0.05, 0.02, 0.11, 0.84))
 
-	var modal_y: float = (screen_h - 740.0) * 0.5
-	var modal := Rect2(84, modal_y, 552, 740)
+	var modal_y: float = (screen_h - 770.0) * 0.5
+	var modal := Rect2((screen_w - 552.0) * 0.5, modal_y, 552, 770)
 	_overlay_node.draw_style_box(_sb_modal_shadow, Rect2(modal.position + Vector2(0, 10), modal.size))
 	_overlay_node.draw_style_box(_sb_go_card, modal)
 
@@ -1344,7 +1337,7 @@ func _draw_game_over_overlay() -> void:
 
 		_overlay_node.draw_string(font_reg, Vector2(modal.position.x, modal.position.y + 272.0), "BEST: %d" % best_score, HORIZONTAL_ALIGNMENT_CENTER, modal.size.x, 18, Color("#4dd0e1"))
 
-	var center_m := Vector2(VIEW_W * 0.5, modal.position.y + 395.0)
+	var center_m := Vector2(screen_w * 0.5, modal.position.y + 380.0)
 	var col_m: Color = MonsterData.get_monster_color(highest_tier_reached, current_pack_idx)
 	_overlay_node.draw_circle(center_m, 72.0, Color(col_m.r, col_m.g, col_m.b, 0.28))
 	_overlay_node.draw_arc(center_m, 72.0, 0.0, TAU, 48, Color("#ffca28"), 3.0, true)
@@ -1359,9 +1352,10 @@ func _draw_game_over_overlay() -> void:
 		_overlay_node.draw_texture(tex, -tex.get_size() * 0.5)
 		_overlay_node.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-	var show_revive: bool = (not _used_revive_this_run and AdManager.is_rewarded_ready())
-	var play_rect: Rect2 = Rect2(180.0, modal_y + 578.0, 360.0, 74.0) if show_revive else _rect_btn_play_again
-	var home_rect: Rect2 = Rect2(230.0, modal_y + 662.0, 260.0, 58.0) if show_revive else _rect_btn_home
+	var show_revive: bool = _show_revive_on_gameover
+	var go_btn_x: float = (screen_w - 360.0) * 0.5
+	var play_rect: Rect2 = Rect2(go_btn_x, modal_y + 572.0, 360.0, 74.0) if show_revive else _rect_btn_play_again
+	var home_rect: Rect2 = Rect2(go_btn_x, modal_y + 662.0, 360.0, 74.0) if show_revive else _rect_btn_home
 
 	# Optional Rewarded Revive Button (1 per run)
 	if show_revive:
@@ -1386,8 +1380,8 @@ func _draw_game_over_overlay() -> void:
 
 	if font_reg != null:
 		var hy := home_rect.position.y + home_rect.size.y * 0.5 + 8.0
-		_overlay_node.draw_string_outline(font_reg, Vector2(home_rect.position.x, hy), "HOME", HORIZONTAL_ALIGNMENT_CENTER, home_rect.size.x, 20, 6, Color("#120824"))
-		_overlay_node.draw_string(font_reg, Vector2(home_rect.position.x, hy), "HOME", HORIZONTAL_ALIGNMENT_CENTER, home_rect.size.x, 20, Color.WHITE)
+		_overlay_node.draw_string_outline(font_reg, Vector2(home_rect.position.x, hy), "HOME", HORIZONTAL_ALIGNMENT_CENTER, home_rect.size.x, 22, 6, Color("#120824"))
+		_overlay_node.draw_string(font_reg, Vector2(home_rect.position.x, hy), "HOME", HORIZONTAL_ALIGNMENT_CENTER, home_rect.size.x, 22, Color.WHITE)
 
 func _draw_pause_overlay() -> void:
 	var font_reg: Font = MonsterData.get_font(false)
