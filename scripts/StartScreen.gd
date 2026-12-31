@@ -21,6 +21,7 @@ var _sb_trophy: StyleBoxFlat
 
 func _ready() -> void:
 	get_tree().set_quit_on_go_back(true)
+	AdManager.hide_banner()
 	_init_styles()
 	_sfx = SoundFX.new()
 	_sfx.name = "SoundFX"

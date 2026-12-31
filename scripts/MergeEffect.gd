@@ -14,7 +14,7 @@ func setup(pos: Vector2, col: Color, radius: float, points: int, combo: int) -> 
 	global_position = pos
 	base_color = col
 	target_radius = maxf(radius, 28.0)
-	score_text = "+%d" % points
+	score_text = ("+%d" % points) if points > 0 else ""
 	if combo > 1:
 		combo_text = "COMBO x%d!" % combo
 	z_index = 40

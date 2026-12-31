@@ -56,6 +56,8 @@ var _drag_start_x: float = 360.0
 var _did_drag_this_drop: bool = false
 var _last_dropped_monster: Monster = null
 var _drop_wait_elapsed: float = 0.0
+var _used_revive_this_run: bool = false
+var _ad_pending: bool = false
 
 # Screen Shake & Visual Polish
 var shake_strength: float = 0.0
@@ -68,6 +70,7 @@ var _rect_btn_pause_resume := Rect2(180.0, 500.0, 360.0, 76.0)
 var _rect_btn_pause_restart := Rect2(180.0, 592.0, 360.0, 76.0)
 var _rect_btn_pause_sound := Rect2(180.0, 684.0, 360.0, 76.0)
 var _rect_btn_pause_home := Rect2(180.0, 776.0, 360.0, 76.0)
+var _rect_btn_revive := Rect2(170.0, 732.0, 380.0, 74.0)
 var _rect_btn_play_again := Rect2(180.0, 770.0, 360.0, 86.0)
 var _rect_btn_home := Rect2(230.0, 876.0, 260.0, 68.0)
 
@@ -87,6 +90,8 @@ var _sb_go_card: StyleBoxFlat
 var _sb_go_btn_shadow: StyleBoxFlat
 var _sb_go_btn_top: StyleBoxFlat
 var _sb_go_home_top: StyleBoxFlat
+var _sb_revive_shadow: StyleBoxFlat
+var _sb_revive_top: StyleBoxFlat
 var _sb_pause_card: StyleBoxFlat
 var _sb_pause_res: StyleBoxFlat
 var _sb_pause_rst: StyleBoxFlat
@@ -111,6 +116,8 @@ func _ready() -> void:
 	_init_styles()
 	_update_layout_metrics()
 	get_viewport().size_changed.connect(_on_viewport_size_changed)
+	AdManager.banner_resized.connect(_on_banner_resized)
+	AdManager.show_banner()
 	_build_floor_and_walls()
 
 	_monsters_container = Node2D.new()
@@ -173,6 +180,16 @@ func _init_styles() -> void:
 	_sb_go_home_top.border_color = Color("#b39ddb")
 	_sb_go_home_top.set_border_width_all(2)
 	_sb_go_home_top.set_corner_radius_all(18)
+
+	_sb_revive_shadow = StyleBoxFlat.new()
+	_sb_revive_shadow.bg_color = Color("#8c4a00")
+	_sb_revive_shadow.set_corner_radius_all(22)
+
+	_sb_revive_top = StyleBoxFlat.new()
+	_sb_revive_top.bg_color = Color("#ff8f00")
+	_sb_revive_top.border_color = Color("#ffe082")
+	_sb_revive_top.set_border_width_all(3)
+	_sb_revive_top.set_corner_radius_all(22)
 
 	_sb_pause_card = StyleBoxFlat.new()
 	_sb_pause_card.bg_color = Color("#261642")
@@ -280,6 +297,9 @@ func _build_floor_and_walls() -> void:
 	floor_col.position = Vector2(screen_w * 0.5, floor_y + thickness * 0.5)
 	_walls_body.add_child(floor_col)
 
+func _on_banner_resized(_height_px: int) -> void:
+	_on_viewport_size_changed()
+
 func _on_viewport_size_changed() -> void:
 	_update_layout_metrics()
 	if _walls_body != null:
@@ -320,9 +340,13 @@ func _update_layout_metrics() -> void:
 	hud_top_y = maxf(top_safe_vp + 14.0, 20.0)
 	drop_y = hud_top_y + 185.0
 	danger_y = drop_y + 125.0
-	floor_y = screen_h - bottom_safe_vp - 55.0
+	var banner_space: float = maxf(AdManager.get_banner_height_vp(screen_h), 120.0)
+	var nav_bar_reserve: float = maxf(bottom_safe_vp, 96.0)
+	AdManager.set_banner_bottom_margin(nav_bar_reserve, screen_h)
+	floor_y = screen_h - nav_bar_reserve - banner_space - 22.0
 
 	var modal_y: float = (screen_h - 740.0) * 0.5
+	_rect_btn_revive = Rect2((screen_w - 380.0) * 0.5, modal_y + 492.0, 380.0, 74.0)
 	_rect_btn_play_again = Rect2(180.0, modal_y + 530.0, 360.0, 86.0)
 	_rect_btn_home = Rect2(230.0, modal_y + 636.0, 260.0, 68.0)
 
@@ -340,7 +364,10 @@ func _update_layout_metrics() -> void:
 func _start_new_game() -> void:
 	is_game_over = false
 	is_paused = false
+	_used_revive_this_run = false
+	_ad_pending = false
 	_celebrated_best = false
+	AdManager.notify_run_started()
 	if _sfx != null:
 		_sfx.set_bgm_ducked(false)
 	score = 0
@@ -354,8 +381,10 @@ func _start_new_game() -> void:
 	max_danger_ratio = 0.0
 
 	for child in _monsters_container.get_children():
+		_monsters_container.remove_child(child)
 		child.queue_free()
 	for child in _effects_container.get_children():
+		_effects_container.remove_child(child)
 		child.queue_free()
 
 	_spawn_history.clear()
@@ -527,24 +556,51 @@ func _input(event: InputEvent) -> void:
 			dropper_x = _clamp_dropper_x(cpos.x)
 
 func _handle_pointer_down(pos: Vector2) -> void:
+	if _ad_pending:
+		return
 	if is_game_over:
-		if _rect_btn_play_again.has_point(pos):
+		var show_revive: bool = (not _used_revive_this_run and AdManager.is_rewarded_ready())
+		var modal_y: float = (screen_h - 740.0) * 0.5
+		var play_rect: Rect2 = Rect2(180.0, modal_y + 578.0, 360.0, 74.0) if show_revive else _rect_btn_play_again
+		var home_rect: Rect2 = Rect2(230.0, modal_y + 662.0, 260.0, 58.0) if show_revive else _rect_btn_home
+
+		if show_revive and _rect_btn_revive.has_point(pos):
+			_ad_pending = true
+			if _sfx != null:
+				_sfx.play_click()
+			AdManager.show_rewarded_revive(_on_revive_rewarded, _on_revive_closed)
+		elif play_rect.has_point(pos):
 			print("[UI] Game Over -> 'Play Again' button pressed")
-			_sfx.play_click()
+			if _sfx != null:
+				_sfx.play_click()
 			_resume_input_cooldown = 0.25
-			_start_new_game()
-		elif _rect_btn_home.has_point(pos):
+			_ad_pending = true
+			AdManager.show_interstitial_if_ready(func() -> void:
+				_ad_pending = false
+				_start_new_game()
+			)
+		elif home_rect.has_point(pos):
 			print("[UI] Game Over -> 'Home' button pressed")
-			_go_home()
+			_ad_pending = true
+			AdManager.show_interstitial_if_ready(func() -> void:
+				_ad_pending = false
+				_go_home()
+			)
 		return
 
 	if is_paused:
 		if _rect_btn_pause_resume.has_point(pos):
 			_toggle_pause()
 		elif _rect_btn_pause_restart.has_point(pos):
-			_sfx.play_click()
+			if _sfx != null:
+				_sfx.play_click()
 			_resume_input_cooldown = 0.25
-			_start_new_game()
+			AdManager.notify_run_ended()
+			_ad_pending = true
+			AdManager.show_interstitial_if_ready(func() -> void:
+				_ad_pending = false
+				_start_new_game()
+			)
 		elif _rect_btn_pause_sound.has_point(pos):
 			is_muted = not is_muted
 			if _sfx != null:
@@ -824,7 +880,7 @@ func _physics_process(raw_delta: float) -> void:
 	for child in _monsters_container.get_children():
 		if child is Monster:
 			var m := child as Monster
-			if is_instance_valid(m) and not m.is_merging:
+			if is_instance_valid(m) and not m.is_queued_for_deletion() and not m.is_merging:
 				monsters.append(m)
 
 	var count := monsters.size()
@@ -1023,6 +1079,7 @@ func _trigger_game_over() -> void:
 		return
 	is_game_over = true
 	is_dragging = false
+	AdManager.notify_run_ended()
 	print("[GAME OVER] Triggered! Final Score: %d, Merges: %d, Highest Tier: %d (%s), Max Combo: x%d" % [
 		score, total_merges, highest_tier_reached, MonsterData.get_monster_name(highest_tier_reached, current_pack_idx), max_combo_reached
 	])
@@ -1031,6 +1088,51 @@ func _trigger_game_over() -> void:
 		_sfx.set_bgm_ducked(true)
 	Input.vibrate_handheld(60)
 	_save_best_score()
+	queue_redraw()
+
+func _on_revive_rewarded() -> void:
+	_ad_pending = false
+	_used_revive_this_run = true
+	is_game_over = false
+	is_dragging = false
+	can_drop = true
+	drop_timer = 0.0
+	_last_dropped_monster = null
+	max_danger_ratio = 0.0
+	_resume_input_cooldown = 0.30
+
+	# Clear up to 4 topmost monsters near/above the danger line so the player can continue cleanly
+	var active: Array[Monster] = []
+	for child in _monsters_container.get_children():
+		if child is Monster:
+			var m := child as Monster
+			if is_instance_valid(m) and not m.is_merging:
+				m.danger_time = 0.0
+				active.append(m)
+
+	active.sort_custom(func(a: Monster, b: Monster) -> bool:
+		return (a.sim_pos.y - a.radius) < (b.sim_pos.y - b.radius)
+	)
+
+	var cleared: int = 0
+	for m in active:
+		if cleared >= 4 and (m.sim_pos.y - m.radius) >= danger_y + 40.0:
+			break
+		if (m.sim_pos.y - m.radius) < danger_y + 120.0 or cleared < 3:
+			var col: Color = MonsterData.get_monster_color(m.tier, current_pack_idx)
+			_spawn_merge_effect(m.sim_pos, col, m.radius, 0, 1)
+			m.is_merging = true
+			m.queue_free()
+			cleared += 1
+
+	if _sfx != null:
+		_sfx.play_powerup()
+		_sfx.set_bgm_ducked(false)
+	Input.vibrate_handheld(40)
+	queue_redraw()
+
+func _on_revive_closed() -> void:
+	_ad_pending = false
 	queue_redraw()
 
 func _load_save_data() -> void:
@@ -1257,22 +1359,35 @@ func _draw_game_over_overlay() -> void:
 		_overlay_node.draw_texture(tex, -tex.get_size() * 0.5)
 		_overlay_node.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
+	var show_revive: bool = (not _used_revive_this_run and AdManager.is_rewarded_ready())
+	var play_rect: Rect2 = Rect2(180.0, modal_y + 578.0, 360.0, 74.0) if show_revive else _rect_btn_play_again
+	var home_rect: Rect2 = Rect2(230.0, modal_y + 662.0, 260.0, 58.0) if show_revive else _rect_btn_home
+
+	# Optional Rewarded Revive Button (1 per run)
+	if show_revive:
+		_overlay_node.draw_style_box(_sb_revive_shadow, Rect2(_rect_btn_revive.position + Vector2(0, 5), _rect_btn_revive.size))
+		_overlay_node.draw_style_box(_sb_revive_top, _rect_btn_revive)
+		if font_reg != null:
+			var rvy := _rect_btn_revive.position.y + _rect_btn_revive.size.y * 0.5 + 8.0
+			_overlay_node.draw_string_outline(font_reg, Vector2(_rect_btn_revive.position.x, rvy), "REVIVE (WATCH AD)", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_revive.size.x, 21, 6, Color("#3e1e00"))
+			_overlay_node.draw_string(font_reg, Vector2(_rect_btn_revive.position.x, rvy), "REVIVE (WATCH AD)", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_revive.size.x, 21, Color.WHITE)
+
 	# Play Again Button
-	_overlay_node.draw_style_box(_sb_go_btn_shadow, Rect2(_rect_btn_play_again.position + Vector2(0, 6), _rect_btn_play_again.size))
-	_overlay_node.draw_style_box(_sb_go_btn_top, _rect_btn_play_again)
+	_overlay_node.draw_style_box(_sb_go_btn_shadow, Rect2(play_rect.position + Vector2(0, 6), play_rect.size))
+	_overlay_node.draw_style_box(_sb_go_btn_top, play_rect)
 
 	if font_reg != null:
-		var ty := _rect_btn_play_again.position.y + _rect_btn_play_again.size.y * 0.5 + 10.0
-		_overlay_node.draw_string_outline(font_reg, Vector2(_rect_btn_play_again.position.x, ty), "PLAY AGAIN", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_play_again.size.x, 26, 7, Color("#0a290d"))
-		_overlay_node.draw_string(font_reg, Vector2(_rect_btn_play_again.position.x, ty), "PLAY AGAIN", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_play_again.size.x, 26, Color.WHITE)
+		var ty := play_rect.position.y + play_rect.size.y * 0.5 + 10.0
+		_overlay_node.draw_string_outline(font_reg, Vector2(play_rect.position.x, ty), "PLAY AGAIN", HORIZONTAL_ALIGNMENT_CENTER, play_rect.size.x, 26, 7, Color("#0a290d"))
+		_overlay_node.draw_string(font_reg, Vector2(play_rect.position.x, ty), "PLAY AGAIN", HORIZONTAL_ALIGNMENT_CENTER, play_rect.size.x, 26, Color.WHITE)
 
 	# Home Button
-	_overlay_node.draw_style_box(_sb_go_home_top, _rect_btn_home)
+	_overlay_node.draw_style_box(_sb_go_home_top, home_rect)
 
 	if font_reg != null:
-		var hy := _rect_btn_home.position.y + _rect_btn_home.size.y * 0.5 + 8.0
-		_overlay_node.draw_string_outline(font_reg, Vector2(_rect_btn_home.position.x, hy), "HOME", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_home.size.x, 20, 6, Color("#120824"))
-		_overlay_node.draw_string(font_reg, Vector2(_rect_btn_home.position.x, hy), "HOME", HORIZONTAL_ALIGNMENT_CENTER, _rect_btn_home.size.x, 20, Color.WHITE)
+		var hy := home_rect.position.y + home_rect.size.y * 0.5 + 8.0
+		_overlay_node.draw_string_outline(font_reg, Vector2(home_rect.position.x, hy), "HOME", HORIZONTAL_ALIGNMENT_CENTER, home_rect.size.x, 20, 6, Color("#120824"))
+		_overlay_node.draw_string(font_reg, Vector2(home_rect.position.x, hy), "HOME", HORIZONTAL_ALIGNMENT_CENTER, home_rect.size.x, 20, Color.WHITE)
 
 func _draw_pause_overlay() -> void:
 	var font_reg: Font = MonsterData.get_font(false)
